@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildSceneClipCommand,
   buildSceneClipOutputOptions,
   buildSceneVideoFilter,
 } from '../services/renderService.js';
+
+test('scene clip commands explicitly map the labeled video output', () => {
+  const command = buildSceneClipCommand({
+    scene: { mediaPath: 'scene.png', mediaType: 'image' },
+    index: 0,
+    sceneDuration: 4.5,
+    subtitlePath: 'captions.ass',
+  });
+  const argumentsList = command._getArguments();
+  const mapIndex = argumentsList.lastIndexOf('-map');
+
+  assert.deepEqual(argumentsList.slice(mapIndex, mapIndex + 2), ['-map', '[vout]']);
+});
 
 test('scene clips use a bounded encode duration and the low-cost H.264 preset', () => {
   const options = buildSceneClipOutputOptions(4.5);

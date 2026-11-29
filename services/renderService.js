@@ -266,6 +266,33 @@ export function buildSceneClipOutputOptions(sceneDuration) {
   ];
 }
 
+export function buildSceneClipCommand({
+  scene,
+  index,
+  sceneDuration,
+  subtitlePath,
+  hookTextPath,
+  hookFont,
+}) {
+  const command = ffmpeg().input(scene.mediaPath);
+  command.inputOptions(scene.mediaType === 'image'
+    ? ['-loop', '1', '-framerate', String(VIDEO_FPS)]
+    : ['-stream_loop', '-1']);
+  if (scene.polishPath) {
+    command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
+  }
+  command.complexFilter(buildSceneVideoFilter(
+    scene,
+    index,
+    sceneDuration,
+    subtitlePath,
+    hookTextPath,
+    hookFont,
+  ), ['vout']);
+  command.outputOptions(buildSceneClipOutputOptions(sceneDuration));
+  return command;
+}
+
 function runFfmpegCommand(command, outputPath, stage) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -314,22 +341,14 @@ async function encodeSceneClip({
 }) {
   const sceneDuration = scene.end - scene.start;
   const outputPath = path.join(workDirectory, `scene-clip-${index}-${randomUUID()}.mp4`);
-  const command = ffmpeg().input(scene.mediaPath);
-  command.inputOptions(scene.mediaType === 'image'
-    ? ['-loop', '1', '-framerate', String(VIDEO_FPS)]
-    : ['-stream_loop', '-1']);
-  if (scene.polishPath) {
-    command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
-  }
-  command.complexFilter(buildSceneVideoFilter(
+  const command = buildSceneClipCommand({
     scene,
     index,
     sceneDuration,
     subtitlePath,
     hookTextPath,
     hookFont,
-  ));
-  command.outputOptions(buildSceneClipOutputOptions(sceneDuration));
+  });
   const start = Date.now();
   await runFfmpegCommand(command, outputPath, `scene ${index + 1}/${sceneCount}`);
   console.info(`[render] Scene ${index + 1}/${sceneCount} encoded in ${((Date.now() - start) / 1000).toFixed(1)}s`);
