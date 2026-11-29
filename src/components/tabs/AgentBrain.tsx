@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Brain, CheckCircle2, LoaderCircle, Plus, Sparkles, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react';
+import { AlertTriangle, Brain, CheckCircle2, Globe, LoaderCircle, Lock, Plus, Sparkles, ToggleLeft, ToggleRight } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { MistakeLog, ProvenTactic } from '../../types';
 
@@ -11,6 +11,9 @@ export const AgentBrain: React.FC = () => {
     mistakeLogs,
     publishedShort,
     lastAutonomousRun,
+    publishPrivacy,
+    isSavingPublishPrivacy,
+    savePublishPrivacy,
     isPipelineRunning,
     publishShort,
     addProvenTactic,
@@ -61,10 +64,41 @@ export const AgentBrain: React.FC = () => {
           <div className="flex items-center gap-2 text-xs font-semibold text-indigo-500"><Brain className="w-4 h-4" /> Persistent channel memory</div>
           <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">Dimag learning memory</h1>
           <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-            Gemini chooses a channel-relevant topic, creates the Hindi voiceover and vertical video, then publishes it publicly to your connected channel.
+            Gemini creates the Short for your connected channel. Upload visibility follows the saved mode below.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 items-center">
+          <div className={`flex items-center gap-3 rounded-xl border px-3 py-2 ${
+            publishPrivacy === 'private'
+              ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
+              : 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
+          }`}>
+            {publishPrivacy === 'private' ? <Lock className="h-4 w-4 shrink-0" /> : <Globe className="h-4 w-4 shrink-0" />}
+            <div className="min-w-0">
+              <p className="text-xs font-bold">
+                {publishPrivacy === 'private'
+                  ? 'Upload Mode: PRIVATE (Draft check)'
+                  : 'Upload Mode: PUBLIC (Live)'}
+              </p>
+              <p className="text-[10px] opacity-75">Saved for {channel?.title || 'this channel'}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={publishPrivacy === 'public'}
+              aria-label={publishPrivacy === 'private' ? 'Switch upload mode to public' : 'Switch upload mode to private'}
+              aria-busy={isSavingPublishPrivacy}
+              onClick={() => void savePublishPrivacy(publishPrivacy === 'private' ? 'public' : 'private')}
+              disabled={!channel || isSavingPublishPrivacy || isPipelineRunning}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                publishPrivacy === 'public' ? 'bg-emerald-600' : 'bg-amber-500'
+              }`}
+            >
+              <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                publishPrivacy === 'public' ? 'translate-x-6' : 'translate-x-1'
+              }`} />
+            </button>
+          </div>
           <button
             onClick={() => void toggleAutonomousMode()}
             disabled={!channel}
@@ -79,7 +113,11 @@ export const AgentBrain: React.FC = () => {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50"
           >
             {isPipelineRunning ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {isPipelineRunning ? 'Creating & uploading…' : 'Create & publish Short'}
+            {isPipelineRunning
+              ? 'Creating & uploading…'
+              : publishPrivacy === 'private'
+                ? 'Create private draft'
+                : 'Create & publish Short'}
           </button>
         </div>
       </header>
@@ -107,9 +145,18 @@ export const AgentBrain: React.FC = () => {
 
       {publishedShort && (
         <section className="p-5 rounded-xl border border-indigo-300 dark:border-indigo-900 bg-white dark:bg-[#1a1b1e] space-y-3">
-          <h2 className="font-bold text-slate-900 dark:text-white">Published Short · {publishedShort.title}</h2>
-          <p className="text-sm">The video is live on YouTube. Duration: {publishedShort.durationSeconds.toFixed(1)} seconds.</p>
-          <a href={publishedShort.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-500 underline">Watch your public Short</a>
+          <h2 className="font-bold text-slate-900 dark:text-white">
+            {publishedShort.privacyStatus === 'public' ? 'Published Short' : 'Private draft'} · {publishedShort.title}
+          </h2>
+          <p className="text-sm">
+            {publishedShort.privacyStatus === 'public'
+              ? 'The video is live on YouTube.'
+              : 'Only you can view this draft; it is not publicly visible.'}
+            {' '}Duration: {publishedShort.durationSeconds.toFixed(1)} seconds.
+          </p>
+          <a href={publishedShort.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-500 underline">
+            {publishedShort.privacyStatus === 'public' ? 'Watch your public Short' : 'Review your private draft'}
+          </a>
         </section>
       )}
 

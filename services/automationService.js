@@ -19,7 +19,7 @@ const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const RENDERS_DIRECTORY = path.join(PROJECT_ROOT, 'renders');
 const UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
 
-export async function publishAutomatedShort(channelId, { privacyStatus } = {}) {
+export async function publishAutomatedShort(channelId) {
   const credential = await runPublishStage('loading-channel-credentials', () =>
     YouTubeCredential.findOne({ channelId }).lean());
   if (!credential) {
@@ -48,6 +48,7 @@ export async function publishAutomatedShort(channelId, { privacyStatus } = {}) {
       { $setOnInsert: { channelId } },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
     ));
+    const publishPrivacy = memory.publishPrivacy ?? 'private';
     const channel = await runPublishStage('loading-youtube-channel', () => fetchChannelSummary(channelId));
     const recentVideos = await runPublishStage('loading-recent-video-history', () =>
       fetchRecentVideoTopics(channelId));
@@ -74,7 +75,7 @@ export async function publishAutomatedShort(channelId, { privacyStatus } = {}) {
       title: generated.title,
       description: generated.description,
       tags: generated.tags,
-    }, { privacyStatus }));
+    }, { privacyStatus: publishPrivacy }));
 
     await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
       { channelId, videoId: uploaded.videoId },

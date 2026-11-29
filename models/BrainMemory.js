@@ -49,6 +49,7 @@ const brainMemorySchema = new mongoose.Schema(
   {
     channelId: { type: String, required: true, unique: true, trim: true },
     selfCorrectionMode: { type: Boolean, default: true },
+    publishPrivacy: { type: String, enum: ['private', 'public'], default: 'private' },
     provenTactics: { type: [provenTacticSchema], default: [] },
     mistakeLogs: { type: [mistakeLogSchema], default: [] },
     recentVideoMetrics: { type: [videoMetricSchema], default: [] },

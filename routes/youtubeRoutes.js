@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import BrainMemory from '../models/BrainMemory.js';
 import {
   exchangeCodeAndStoreToken,
   fetchChannelSummary,
@@ -67,6 +68,29 @@ router.get('/stats/:channelId', asyncHandler(async (req, res) => {
 
 router.get('/channels', asyncHandler(async (req, res) => {
   res.json(await listConnectedChannels());
+}));
+
+router.patch('/channels/:channelId/privacy', asyncHandler(async (req, res) => {
+  const channelId = req.params.channelId.trim();
+  const publishPrivacy = req.body?.publishPrivacy;
+  if (!channelId) {
+    return res.status(400).json({ error: 'channelId is required.' });
+  }
+  if (typeof publishPrivacy !== 'string' || !['private', 'public'].includes(publishPrivacy)) {
+    return res.status(400).json({ error: 'publishPrivacy must be either "private" or "public".' });
+  }
+  const memory = await BrainMemory.findOneAndUpdate(
+    { channelId },
+    {
+      $set: { publishPrivacy },
+      $setOnInsert: { channelId },
+    },
+    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+  );
+  return res.json({
+    channelId: memory.channelId,
+    publishPrivacy: memory.publishPrivacy,
+  });
 }));
 
 router.delete('/channels/:channelId', asyncHandler(async (req, res) => {

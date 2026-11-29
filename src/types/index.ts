@@ -1,4 +1,5 @@
 export type TabId = 'analytics' | 'gemini' | 'brain' | 'settings' | 'install';
+export type PublishPrivacy = 'private' | 'public';
 
 export interface ConnectedChannel {
   channelId: string;
@@ -57,7 +58,7 @@ export interface PublishedShort {
   videoId: string;
   title: string;
   url: string;
-  privacyStatus: 'private' | 'unlisted' | 'public';
+  privacyStatus: PublishPrivacy;
   durationSeconds: number;
   uploadedAt: string;
 }

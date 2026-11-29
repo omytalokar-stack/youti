@@ -86,9 +86,9 @@ export async function uploadVideoToYouTube(
     throw new Error('Rendered video file is empty or invalid.');
   }
 
-  const privacyStatus = requestedPrivacyStatus || process.env.YOUTUBE_UPLOAD_PRIVACY || 'public';
-  if (!['private', 'unlisted', 'public'].includes(privacyStatus)) {
-    throw new Error('YOUTUBE_UPLOAD_PRIVACY must be private, unlisted, or public.');
+  const privacyStatus = requestedPrivacyStatus;
+  if (!['private', 'public'].includes(privacyStatus)) {
+    throw new Error('A saved channel publishPrivacy of "private" or "public" is required for YouTube uploads.');
   }
   const categoryId = process.env.YOUTUBE_CATEGORY_ID || '22';
   if (!/^\d+$/.test(categoryId)) {

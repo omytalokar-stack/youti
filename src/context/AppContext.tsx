@@ -4,6 +4,7 @@ import {
   ChatMessage,
   ConnectedChannel,
   MistakeLog,
+  PublishPrivacy,
   PublishedShort,
   ProvenTactic,
   TabId,
@@ -21,6 +22,7 @@ export interface ToastMessage {
 
 interface BrainMemoryResponse {
   selfCorrectionMode: boolean;
+  publishPrivacy: PublishPrivacy;
   lastAutonomousRun: string | null;
   provenTactics: Array<Omit<ProvenTactic, 'id'> & { _id: string }>;
   mistakeLogs: Array<Omit<MistakeLog, 'id'> & { _id: string }>;
@@ -64,6 +66,9 @@ interface AppContextType {
   isPipelineRunning: boolean;
   publishedShort: PublishedShort | null;
   lastAutonomousRun: string | null;
+  publishPrivacy: PublishPrivacy;
+  isSavingPublishPrivacy: boolean;
+  savePublishPrivacy: (publishPrivacy: PublishPrivacy) => Promise<void>;
   publishShort: () => Promise<void>;
   addProvenTactic: (tactic: Omit<ProvenTactic, 'id' | 'createdAt'>) => Promise<void>;
   addMistakeLog: (log: Omit<MistakeLog, 'id' | 'resolvedAt'>) => Promise<void>;
@@ -105,6 +110,7 @@ function mapMemory(memory: BrainMemoryResponse) {
     tactics: (memory.provenTactics ?? []).map(({ _id, ...tactic }) => ({ ...tactic, id: _id })),
     mistakes: (memory.mistakeLogs ?? []).map(({ _id, ...mistake }) => ({ ...mistake, id: _id })),
     selfCorrectionMode: memory.selfCorrectionMode,
+    publishPrivacy: memory.publishPrivacy ?? 'private',
   };
 }
 
@@ -126,6 +132,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
   const [publishedShort, setPublishedShort] = useState<PublishedShort | null>(null);
   const [lastAutonomousRun, setLastAutonomousRun] = useState<string | null>(null);
+  const [publishPrivacyByChannel, setPublishPrivacyByChannel] = useState<Record<string, PublishPrivacy>>({});
+  const [isSavingPublishPrivacy, setIsSavingPublishPrivacy] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const statsRequestId = useRef(0);
 
@@ -236,6 +244,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const mapped = mapMemory(memory);
       setProvenTactics(mapped.tactics);
       setMistakeLogs(mapped.mistakes);
+      setPublishPrivacyByChannel((current) => current[channelId] !== undefined
+        ? current
+        : { ...current, [channelId]: mapped.publishPrivacy });
       setLastAutonomousRun(memory.lastAutonomousRun);
       setSettings((current) => ({ ...current, selfCorrectionMode: mapped.selfCorrectionMode }));
     } catch (error) {
@@ -307,6 +318,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => channels.find(({ channelId }) => channelId === settings.selectedChannelId) ?? null,
     [channels, settings.selectedChannelId],
   );
+  const publishPrivacy = publishPrivacyByChannel[settings.selectedChannelId] ?? 'private';
+
+  const savePublishPrivacy = useCallback(async (nextPrivacy: PublishPrivacy) => {
+    const channelId = settings.selectedChannelId;
+    if (!channelId || isSavingPublishPrivacy || isPipelineRunning) return;
+    setIsSavingPublishPrivacy(true);
+    try {
+      const saved = await apiRequest<{ channelId: string; publishPrivacy: PublishPrivacy }>(
+        `/youtube/channels/${encodeURIComponent(channelId)}/privacy`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ publishPrivacy: nextPrivacy }),
+        },
+      );
+      if (saved.channelId !== channelId || saved.publishPrivacy !== nextPrivacy) {
+        throw new Error('Backend did not confirm the requested upload visibility mode.');
+      }
+      setPublishPrivacyByChannel((current) => ({
+        ...current,
+        [channelId]: saved.publishPrivacy,
+      }));
+      addToast(
+        'Upload mode saved',
+        saved.publishPrivacy === 'private'
+          ? 'New Shorts will upload as private drafts for review.'
+          : 'New Shorts will be published publicly on YouTube.',
+        'success',
+      );
+    } catch (error) {
+      addToast('Could not update upload mode', error instanceof Error ? error.message : 'Request failed.', 'error');
+    } finally {
+      setIsSavingPublishPrivacy(false);
+    }
+  }, [addToast, isPipelineRunning, isSavingPublishPrivacy, settings.selectedChannelId]);
 
   const sendMessage = useCallback(async (text: string) => {
     const prompt = text.trim();
@@ -365,7 +410,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setPublishedShort(result);
       setLastAutonomousRun(result.uploadedAt);
-      addToast('Short published publicly', result.title, 'success', { label: 'Watch on YouTube', href: result.url });
+      const isPublic = result.privacyStatus === 'public';
+      addToast(
+        isPublic ? 'Short published publicly' : 'Private draft created',
+        result.title,
+        'success',
+        { label: isPublic ? 'Watch on YouTube' : 'Review private draft', href: result.url },
+      );
       await Promise.all([refreshStats(), refreshChannels()]);
     } catch (error) {
       addToast('Short publishing failed', error instanceof Error ? error.message : 'Video generation or upload failed.', 'error');
@@ -463,6 +514,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isPipelineRunning,
     publishedShort,
     lastAutonomousRun,
+    publishPrivacy,
+    isSavingPublishPrivacy,
+    savePublishPrivacy,
     publishShort,
     addProvenTactic,
     addMistakeLog,

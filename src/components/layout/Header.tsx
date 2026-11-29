@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { Play, RefreshCw, Plus, Radio } from 'lucide-react';
+import { Globe, Lock, Play, RefreshCw, Plus, Radio } from 'lucide-react';
 
 export const Header: React.FC = () => {
   const {
@@ -8,6 +8,7 @@ export const Header: React.FC = () => {
     setActiveTab, 
     settings, 
     channel,
+    publishPrivacy,
     publishShort, 
     isPipelineRunning,
     clearChat 
@@ -48,6 +49,22 @@ export const Header: React.FC = () => {
           ? <span className="text-emerald-700 dark:text-emerald-400">YouTube connected</span>
           : <span className="text-amber-700 dark:text-amber-400">Connect YouTube in Settings</span>}
         </span>
+        {channel && (
+          <span
+            title={publishPrivacy === 'private' ? 'Upload Mode: PRIVATE (Draft check)' : 'Upload Mode: PUBLIC (Live)'}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 font-semibold ${
+              publishPrivacy === 'private'
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+            }`}
+          >
+            {publishPrivacy === 'private' ? <Lock className="h-3 w-3" /> : <Globe className="h-3 w-3" />}
+            <span className="xl:hidden">{publishPrivacy.toUpperCase()}</span>
+            <span className="hidden xl:inline">
+              {publishPrivacy === 'private' ? 'Upload Mode: PRIVATE (Draft check)' : 'Upload Mode: PUBLIC (Live)'}
+            </span>
+          </span>
+        )}
       </div>
 
       {/* Zone 3: 1 Contextual Primary Action Button */}
@@ -64,7 +81,9 @@ export const Header: React.FC = () => {
           <button
             onClick={() => void publishShort()}
             disabled={isPipelineRunning || !settings.selectedChannelId}
-            aria-label="Generate a YouTube Short and publish it publicly now"
+            aria-label={publishPrivacy === 'private'
+              ? 'Generate a YouTube Short and save it as a private draft'
+              : 'Generate a YouTube Short and publish it publicly now'}
             className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 px-2.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:from-indigo-500 hover:to-purple-500 hover:shadow-indigo-500/20 disabled:opacity-50 sm:px-3.5"
           >
             {isPipelineRunning ? (
@@ -76,7 +95,7 @@ export const Header: React.FC = () => {
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span className="hidden sm:inline">Create & Publish Short</span>
+                <span className="hidden sm:inline">{publishPrivacy === 'private' ? 'Create Private Draft' : 'Create & Publish Short'}</span>
                 <span className="sm:hidden">Create Short</span>
               </>
             )}

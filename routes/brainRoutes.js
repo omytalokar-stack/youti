@@ -88,7 +88,7 @@ router.post('/publish', asyncHandler(async (req, res) => {
   }
 
   try {
-    const result = await publishAutomatedShort(normalizedChannelId, { privacyStatus: 'public' });
+    const result = await publishAutomatedShort(normalizedChannelId);
     try {
       const completedScheduledCycle = await markManualPublishAsScheduledSuccess(normalizedChannelId);
       if (completedScheduledCycle) {
