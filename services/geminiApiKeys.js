@@ -120,7 +120,7 @@ function findNextAttempt(current, attempted, keys, models, axis) {
   for (let offset = 1; offset < axisLength; offset += 1) {
     const candidate = axis === 'key'
       ? { keyIndex: (current.keyIndex + offset) % keys.length, modelIndex: current.modelIndex }
-      : { keyIndex: current.keyIndex, modelIndex: current.modelIndex + offset };
+      : { keyIndex: current.keyIndex, modelIndex: (current.modelIndex + offset) % models.length };
     if (!attempted.has(attemptKey(candidate))) return candidate;
   }
   return null;

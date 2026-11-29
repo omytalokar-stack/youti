@@ -27,7 +27,7 @@ const FFMPEG_TIMEOUT_MS = 180 * 1000;
 const VIDEO_ENCODE_TIMEOUT_MS = 15 * 1000;
 const VIDEO_WIDTH = 720;
 const VIDEO_HEIGHT = 1280;
-const VIDEO_FPS = 24;
+const VIDEO_FPS = CINEMATIC_FRAME_RATE;
 const executeFile = promisify(execFile);
 
 export function normalizeVoiceoverDuration(durationSeconds) {

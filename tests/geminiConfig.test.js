@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { removeUndefinedConfigValues } from '../services/geminiApiKeys.js';
+import { removeUndefinedConfigValues, runGeminiWithFallback } from '../services/geminiApiKeys.js';
+
+test('Gemini fallback cycles models and keys without passing an undefined model', async () => {
+  const attempts = [];
+  await assert.rejects(
+    runGeminiWithFallback({
+      models: ['gemini-fast', 'gemini-lite'],
+      apiKeys: ['key-one', 'key-two'],
+      maxRetries: 3,
+      invoke: async ({ apiKey, model }) => {
+        attempts.push({ apiKey, model });
+        throw Object.assign(new Error('model unavailable'), { status: 404 });
+      },
+    }),
+    /model unavailable/,
+  );
+
+  assert.equal(attempts.length, 4);
+  assert.ok(attempts.every(({ apiKey, model }) => apiKey && model));
+  assert.deepEqual(new Set(attempts.map(({ model }) => model)), new Set(['gemini-fast', 'gemini-lite']));
+  assert.equal(new Set(attempts.map(({ apiKey, model }) => `${apiKey}:${model}`)).size, 4);
+});
 
 test('Gemini request configuration omits null and undefined values at every depth', () => {
   const config = removeUndefinedConfigValues({

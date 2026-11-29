@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CINEMATIC_FRAME_RATE } from '../services/cinematicVisualService.js';
 import {
   buildSceneClipCommand,
   buildSceneClipOutputOptions,
@@ -42,6 +43,7 @@ test('scene clips use a bounded encode duration and the low-cost H.264 preset', 
   const options = buildSceneClipOutputOptions(4.5);
 
   assert.deepEqual(options.slice(options.indexOf('-t'), options.indexOf('-r')), ['-t', '4.500']);
+  assert.equal(options[options.indexOf('-r') + 1], String(CINEMATIC_FRAME_RATE));
   assert.ok(options.includes('ultrafast'));
   assert.ok(options.includes('28'));
   assert.ok(options.includes('1'));
@@ -75,7 +77,7 @@ test('static fallback scenes avoid expensive per-frame camera motion', () => {
   assert.doesNotMatch(filter, /sin\(|cos\(|zoompan/);
 });
 
-test('vector frame sequences are upsampled to 24fps before smooth camera motion', () => {
+test('vector frame sequences keep the 8fps keyframe rate during scene encoding', () => {
   const scene = {
     mediaPath: 'vector-scene-%06d.jpg',
     mediaType: 'frames',
@@ -98,7 +100,7 @@ test('vector frame sequences are upsampled to 24fps before smooth camera motion'
     '-start_number',
     '0',
   ]);
-  assert.match(filter, /^\[0:v\]fps=24,crop=720:1280:/);
+  assert.match(filter, new RegExp(`^\\[0:v\\]fps=${CINEMATIC_FRAME_RATE},crop=720:1280:`));
   assert.match(filter, /format=yuv420p\[vout\]/);
 });
 
@@ -111,7 +113,10 @@ test('stock video scenes normalize before the moving crop and preserve the first
     'hook.txt',
   ).join(';');
 
-  assert.match(filter, /scale=768:1366:force_original_aspect_ratio=increase,crop=768:1366,fps=24,crop=720:1280/);
+  assert.match(
+    filter,
+    new RegExp(`scale=768:1366:force_original_aspect_ratio=increase,crop=768:1366,fps=${CINEMATIC_FRAME_RATE},crop=720:1280`),
+  );
   assert.match(filter, /\[base\]\[1:v\]overlay/);
   assert.match(filter, /ass=filename='.*captions\.ass'/);
   assert.match(filter, /drawtext=.*hook\.txt/);
