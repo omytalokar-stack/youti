@@ -8,10 +8,16 @@ test('scene-code generation falls back cleanly when Gemini credentials are unava
   for (const name of keyNames) delete process.env[name];
 
   try {
+    const subtitleBeats = [
+      { start: 0, end: 6, text: 'Ek baar apni aadat ko dekho.' },
+      { start: 6, end: 12, text: 'Chhoti khushi dimaag ko kheenchti hai.' },
+      { start: 12, end: 18, text: 'Rukna tumhe naya raasta dikhata hai.' },
+      { start: 18, end: 24, text: 'Phir tum apni manzil chun sakte ho.' },
+    ];
     const sceneCode = await generateCinematicSceneCode({
-      script: 'Dimaag waqt ka jaal pehchanta hai.',
-      durationSeconds: 4,
-      subtitleBeats: [{ start: 0, end: 4, text: 'Dimaag waqt ka jaal pehchanta hai.' }],
+      script: subtitleBeats.map(({ text }) => text).join(' '),
+      durationSeconds: 24,
+      subtitleBeats,
     });
 
     assert.equal(sceneCode, null);

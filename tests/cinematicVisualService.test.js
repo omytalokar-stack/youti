@@ -6,7 +6,6 @@ import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { loadImage } from '@napi-rs/canvas';
 import {
-  CINEMATIC_COMPOSITIONS,
   CINEMATIC_FRAME_RATE,
   createAssSubtitleContent,
   createCinematicVisuals,
@@ -16,7 +15,6 @@ import {
   normalizeHookText,
   normalizeSceneCode,
   renderVectorSceneFrame,
-  selectSceneCompositionSequence,
   splitCaptionBeats,
 } from '../services/cinematicVisualService.js';
 
@@ -39,14 +37,20 @@ function createStory() {
 function createSceneCode(script, subtitleBeats) {
   return createNarrationSegments(script, 24, subtitleBeats).map((scene, index) => ({
     ...scene,
-    composition: CINEMATIC_COMPOSITIONS[index],
-    backdrop: {
-      colors: [
-        ['#08121D', '#102238', '#243B53', '#0C2033'][index],
-        ['#243B53', '#482B50', '#1A5661', '#2D5061'][index],
-        ['#E5AE69', '#79C5EE', '#DFBD73', '#F5B65D'][index],
-      ],
-    },
+    narration: scene.narration,
+    code: [
+      `const glow = ctx.createRadialGradient(w / 2, ${470 + index * 24}, 2, w / 2, ${570 + index * 24}, 210);`,
+      `glow.addColorStop(0, '${['#E5AE69', '#79C5EE', '#DFBD73', '#F5B65D'][index]}');`,
+      "glow.addColorStop(1, 'rgba(0, 0, 0, 0)');",
+      'ctx.fillStyle = glow;',
+      'ctx.beginPath();',
+      `ctx.arc(w / 2 + Math.sin(t) * 28, ${570 + index * 24}, 140, 0, Math.PI * 2);`,
+      'ctx.fill();',
+      "ctx.fillStyle = '#FFFFFF';",
+      "ctx.font = 'bold 34px Arial';",
+      "ctx.textAlign = 'center';",
+      `ctx.fillText(${JSON.stringify(scene.narration.split(/\s+/u).slice(0, 2).join(' '))}, w / 2, 820);`,
+    ].join('\n'),
   }));
 }
 
@@ -80,39 +84,68 @@ test('scene narration slices follow timed subtitle words when speech pacing is u
   ]);
 });
 
-test('keyword fallback selects four distinct story-matched compositions without callout badges', () => {
+test('fallback scenes use narration-driven palettes and no fixed compositions', () => {
   const { script, subtitleBeats } = createStory();
   const scenes = createFallbackPlan(script, 24, 'dark and curious', subtitleBeats);
-  const compositions = scenes.map(({ composition }) => composition);
 
   assert.equal(scenes.length, 4);
-  assert.equal(new Set(compositions).size, 4);
-  assert.ok(compositions.includes('crowd_vs_one'));
-  assert.ok(compositions.includes('evidence_scale'));
-  assert.ok(compositions.includes('hidden_truth_spotlight'));
-  assert.ok(compositions.includes('stepping_stones') || compositions.includes('dual_paths'));
-  assert.ok(scenes.every((scene) => !('callout' in scene)));
-  assert.ok(scenes.every((scene) => !('actors' in scene) && !('elements' in scene)));
+  assert.deepEqual(scenes.map(({ narration }) => narration), createNarrationSegments(script, 24, subtitleBeats).map(({ narration }) => narration));
+  assert.ok(scenes.every((scene) => scene.code === null));
+  assert.ok(scenes.every((scene) => !('composition' in scene)));
   assert.equal(new Set(scenes.map(({ backdrop }) => backdrop.colors.join(','))).size, 4);
 });
 
-test('scene composition order varies across consecutive video seeds without losing story matching', () => {
+test('scene-code validation requires exact narration, timings, and bounded JavaScript', () => {
   const { script, subtitleBeats } = createStory();
-  const scenes = createFallbackPlan(script, 24, 'dark', subtitleBeats);
-  const first = selectSceneCompositionSequence(scenes, 'video-seed-1');
-  const next = selectSceneCompositionSequence(scenes, 'video-seed-2', first);
+  const generated = createSceneCode(script, subtitleBeats);
+  const normalized = normalizeSceneCode(generated, script, 24, 'dark', subtitleBeats);
 
-  assert.equal(first.length, 4);
-  assert.equal(new Set(first).size, 4);
-  assert.equal(new Set(next).size, 4);
-  assert.notDeepEqual(next, first);
-  const topicFits = [
-    ['crowd_vs_one', 'mind_filter'],
-    ['evidence_scale'],
-    ['hidden_truth_spotlight'],
-    ['stepping_stones', 'dual_paths'],
-  ];
-  assert.ok(next.every((composition, index) => topicFits[index].includes(composition)));
+  assert.equal(normalized.length, 4);
+  assert.deepEqual(normalized.map(({ narration }) => narration), generated.map(({ narration }) => narration));
+  assert.ok(normalized.every(({ code }) => typeof code === 'string'));
+  assert.equal(normalizeSceneCode(generated.slice(0, -1), script, 24, 'dark', subtitleBeats), null);
+  assert.equal(normalizeSceneCode(generated.map((scene, index) => (
+    index === 1 ? { ...scene, narration: 'different spoken text' } : scene
+  )), script, 24, 'dark', subtitleBeats), null);
+  const blockedCode = normalizeSceneCode(generated.map((scene, index) => (
+    index === 2 ? { ...scene, code: 'ctx.fillText(typeof process, w / 2, h / 2);' } : scene
+  )), script, 24, 'dark', subtitleBeats);
+  assert.equal(blockedCode[2].code, null);
+  assert.match(blockedCode[2].codeError, /forbidden/u);
+});
+
+test('custom Canvas code executes in the restricted VM without exposing host function prototypes', async () => {
+  const { script, subtitleBeats } = createStory();
+  const generated = createSceneCode(script, subtitleBeats);
+  generated[0].code = [
+    "if (ctx.fillRect['con' + 'structor'] !== undefined) throw 'host function leaked';",
+    "ctx.fillStyle = '#FFFFFF';",
+    'ctx.fillRect(0, 260, w, 660);',
+    "ctx.fillStyle = '#000000';",
+    "ctx.font = 'bold 44px Arial';",
+    "ctx.textAlign = 'center';",
+    "ctx.fillText('CUSTOM SCENE', w / 2, 590 + Math.sin(t) * 20);",
+  ].join('\n');
+  const [scene] = normalizeSceneCode(generated, script, 24, 'dark', subtitleBeats);
+  const fallback = createFallbackPlan(script, 24, 'dark', subtitleBeats)[0];
+  const customFrame = renderVectorSceneFrame(scene, 0, 1, 6, 24);
+  const fallbackFrame = renderVectorSceneFrame(fallback, 0, 1, 6, 24);
+  const image = await loadImage(customFrame);
+
+  assert.equal(image.width, 720);
+  assert.equal(image.height, 1280);
+  assert.notDeepEqual(customFrame, fallbackFrame);
+});
+
+test('a generated scene error or timeout falls back for that scene only', () => {
+  const narration = 'Waqt apni kahani badalta hai.';
+  const [fallback] = createFallbackPlan(narration, 6, 'dark');
+  for (const code of ["throw 'scene failed';", 'while (true) {}']) {
+    const brokenScene = { ...fallback, code };
+    const fallbackFrame = renderVectorSceneFrame(fallback, 0, 1, 6, 24);
+    const recoveredFrame = renderVectorSceneFrame(brokenScene, 0, 1, 6, 24);
+    assert.deepEqual(recoveredFrame, fallbackFrame);
+  }
 });
 
 test('hook text is limited to 26 characters and four words without ellipsis truncation', () => {
@@ -121,60 +154,6 @@ test('hook text is limited to 26 characters and four words without ellipsis trun
   assert.ok(Array.from(hook).length <= 26);
   assert.ok(hook.split(/\s+/u).length <= 4);
   assert.doesNotMatch(hook, /\.{3}|…/u);
-});
-
-test('scene-code validation requires exact narration, timings, valid palettes, and unique compositions', () => {
-  const { script, subtitleBeats } = createStory();
-  const segments = createSceneCode(script, subtitleBeats);
-  const normalized = normalizeSceneCode(segments, script, 24, 'dark', subtitleBeats);
-
-  assert.equal(normalized.length, 4);
-  assert.deepEqual(normalized.map(({ composition }) => composition), CINEMATIC_COMPOSITIONS.slice(0, 4));
-  assert.equal(normalizeSceneCode(segments.slice(0, -1), script, 24, 'dark', subtitleBeats), null);
-  assert.equal(normalizeSceneCode(segments.map((scene, index) => (
-    index === 1 ? { ...scene, narrationSlice: 'different spoken text' } : scene
-  )), script, 24, 'dark', subtitleBeats), null);
-  assert.equal(normalizeSceneCode(segments.map((scene, index) => (
-    index === 1 ? { ...scene, composition: segments[0].composition } : scene
-  )), script, 24, 'dark', subtitleBeats), null);
-  assert.equal(normalizeSceneCode(segments.map((scene, index) => (
-    index === 1 ? { ...scene, backdrop: segments[0].backdrop } : scene
-  )), script, 24, 'dark', subtitleBeats), null);
-  assert.equal(normalizeSceneCode(segments.map((scene, index) => (
-    index === 2 ? { ...scene, backdrop: { colors: ['url(javascript:alert(1))', '#000000', '#FFFFFF'] } } : scene
-  )), script, 24, 'dark', subtitleBeats), null);
-});
-
-test('all six full-frame compositions render distinct 720x1280 vector images', async () => {
-  const { script, subtitleBeats } = createStory();
-  const scenes = createFallbackPlan(script, 24, 'dark', subtitleBeats);
-  const buffers = CINEMATIC_COMPOSITIONS.map((composition, index) => renderVectorSceneFrame({
-    composition,
-    backdrop: { colors: ['#08121D', '#243B53', '#E5AE69'] },
-  }, index, 1, 6));
-  const image = await loadImage(buffers[0]);
-  const seededA = renderVectorSceneFrame(
-    { composition: 'mind_filter', backdrop: { colors: ['#08121D', '#243B53', '#E5AE69'] } },
-    0,
-    1,
-    6,
-    24,
-    { sceneSeed: 'seed-a' },
-  );
-  const seededB = renderVectorSceneFrame(
-    { composition: 'mind_filter', backdrop: { colors: ['#08121D', '#243B53', '#E5AE69'] } },
-    0,
-    1,
-    6,
-    24,
-    { sceneSeed: 'seed-b' },
-  );
-
-  assert.equal(image.width, 720);
-  assert.equal(image.height, 1280);
-  assert.equal(new Set(buffers.map((buffer) => buffer.toString('base64'))).size, 6);
-  assert.notDeepEqual(seededA, seededB);
-  assert.equal(scenes.length, 4);
 });
 
 test('24-second story renders four continuous, captioned scenes within the frame and time budgets', async () => {

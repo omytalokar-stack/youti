@@ -437,7 +437,7 @@ export async function generateSceneCodeWithFallback({
     console.warn(
       `[visuals] Gemini scene code generation failed; using keyword-driven story visuals: ${message}`,
     );
-    return createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats);
+    return createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats, sceneSeed);
   }
 }
 

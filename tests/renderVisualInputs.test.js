@@ -26,9 +26,9 @@ test('scene-code generation failures use the keyword-driven fallback instead of 
 
   assert.equal(receivedSceneSeed, 'test-video-seed');
   assert.equal(sceneCode.length, 1);
-  assert.equal(sceneCode[0].narrationSlice, script);
-  assert.equal(sceneCode[0].composition, 'mind_filter');
-  assert.ok(!('callout' in sceneCode[0]));
+  assert.equal(sceneCode[0].narration, script);
+  assert.equal(sceneCode[0].code, null);
+  assert.ok(!('composition' in sceneCode[0]));
 });
 
 test('scene clip commands explicitly map the labeled video output', () => {
