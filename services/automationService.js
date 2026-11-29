@@ -6,6 +6,7 @@ import BrainMemory from '../models/BrainMemory.js';
 import VideoLog from '../models/VideoLog.js';
 import YouTubeCredential from '../models/YouTubeCredential.js';
 import { generateAutomatedShort } from './geminiService.js';
+import { refreshChannelBrain } from './brainLearningService.js';
 import { assertFfmpegAvailable, renderShort } from './renderService.js';
 import { generateVoiceover } from './ttsService.js';
 import { fetchChannelSummary } from './youtubeService.js';
@@ -50,8 +51,10 @@ export async function publishAutomatedShort(channelId, { privacyStatus } = {}) {
     const channel = await runPublishStage('loading-youtube-channel', () => fetchChannelSummary(channelId));
     const recentVideos = await runPublishStage('loading-recent-video-history', () =>
       fetchRecentVideoTopics(channelId));
+    const { learning } = await runPublishStage('learning-from-channel-analytics', () =>
+      refreshChannelBrain(memory, channelId));
     const generated = await runPublishStage('generating-short-script', () =>
-      generateAutomatedShort(memory, channel, recentVideos));
+      generateAutomatedShort(memory, channel, recentVideos, learning));
     await runPublishStage('validating-generated-metadata', async () => {
       if (!generated.title.trim() || generated.title.length > 100 || generated.description.length > 5000) {
         throw new Error('Gemini generated YouTube metadata outside the supported title or description length.');
@@ -61,6 +64,8 @@ export async function publishAutomatedShort(channelId, { privacyStatus } = {}) {
     const rendered = await runPublishStage('rendering-video', () => renderShort({
       voiceoverPath,
       hook: generated.hook,
+      script: generated.script,
+      visualMood: learning.visualMood,
       subtitleBeats: generated.subtitleBeats,
       outputPath: renderPath,
     }));

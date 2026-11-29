@@ -86,7 +86,61 @@ async function generateContent(contents, config, models) {
   }
 }
 
-async function generateAutomatedShortFromGemini(channelMemory, channelContext, recentVideos) {
+function hasSeamlessLoop(script) {
+  const sentences = script.match(/[^.!?।]+[.!?।]?/gu)?.map((sentence) => sentence.trim()).filter(Boolean) ?? [];
+  if (sentences.length < 2) return false;
+  const normalize = (sentence) =>
+    sentence.replace(/[.!?।]+$/u, '').replace(/\s+/gu, ' ').trim().toLocaleLowerCase();
+  return normalize(sentences[0]) === normalize(sentences[sentences.length - 1]);
+}
+
+export async function diagnoseChannelPerformance(recentVideoMetrics) {
+  if (!Array.isArray(recentVideoMetrics) || recentVideoMetrics.length > 10) {
+    throw new Error('Channel brain analysis requires at most 10 recent video metric records.');
+  }
+  const performanceData = recentVideoMetrics.length
+    ? recentVideoMetrics.map((video) => ({
+        videoId: video.videoId,
+        title: video.title,
+        uploadDate: video.uploadDate,
+        views: video.views,
+        averageViewDuration: video.averageViewDuration,
+        averageViewPercentage: video.averageViewPercentage,
+      }))
+    : 'No uploaded-video analytics are available yet.';
+  const { response } = await generateContent(
+    `Analyze the channel's latest video performance metrics and return only JSON with exactly these string fields: {"diagnosis":"...","hookAngle":"...","visualMood":"...","pacing":"...","experimentNote":"..."}. Identify evidence-backed patterns, especially videos below 50 views. Treat low view counts as hypotheses rather than proof of a cause; never invent metrics or claim causation. If data is empty, clearly say there is not enough evidence and recommend a small test rather than fabricating a diagnosis. Keep each field under 500 characters.\n\nMetrics: ${JSON.stringify(performanceData)}`,
+    {
+      systemInstruction: 'You are a cautious YouTube Shorts analytics coach. Use only the metrics provided. Recommend one measurable next-video experiment that changes hook angle, visual mood, and pacing without promising reach.',
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    },
+    CHAT_MODELS,
+  );
+  const text = response.text?.trim();
+  if (!text) throw new Error('Gemini returned an empty channel brain diagnosis.');
+  let diagnosis;
+  try {
+    diagnosis = JSON.parse(text);
+  } catch (error) {
+    throw new Error('Gemini returned invalid channel brain diagnosis JSON.', { cause: error });
+  }
+  const requiredFields = ['diagnosis', 'hookAngle', 'visualMood', 'pacing', 'experimentNote'];
+  if (
+    !diagnosis ||
+    typeof diagnosis !== 'object' ||
+    requiredFields.some((field) =>
+      typeof diagnosis[field] !== 'string' ||
+      !diagnosis[field].trim() ||
+      diagnosis[field].length > 500,
+    )
+  ) {
+    throw new Error('Gemini channel brain diagnosis did not match the required format.');
+  }
+  return Object.fromEntries(requiredFields.map((field) => [field, diagnosis[field].trim()]));
+}
+
+async function generateAutomatedShortFromGemini(channelMemory, channelContext, recentVideos, learning) {
   const mistakes = channelMemory.selfCorrectionMode
     ? (channelMemory.mistakeLogs ?? []).slice(-5)
     : [];
@@ -99,13 +153,16 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     '{"hook":"string","script":"string","title":"string","description":"string","tags":["string"],"subtitleBeats":[{"start":0,"end":2,"text":"spoken phrase","highlightedWord":"word"}]}.',
     'Choose one specific topic yourself from the channel niche and context; do not ask the user for a topic. Prefer reliable, well-established facts and avoid precise claims you cannot support.',
     `TOPIC DIRECTION: Use the category "${topicDirection.category}" and explore this sub-niche: "${topicDirection.subNiche}". Choose a specific, factual angle that is not covered by the recent history.`,
-    'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 55 to 70 words (which takes 20 to 25 seconds to speak at normal TTS speed). Do NOT restrict scripts to 20 words. Count only spoken words in script.',
-    'Structure the script into 3 clear spoken segments: Part 1, a strong hook from 0-5 seconds (~15 words); Part 2, the core mystery or scientific explanation from 5-18 seconds (~40 words); Part 3, a surprising twist or engagement question from 18-23 seconds (~15 words). The opening of script must be spoken naturally; hook should match that opening.',
+    'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 50 to 65 words (target 18 to 24 seconds at normal TTS speed). Count only spoken words in script.',
+    'Structure the script into 3 clear spoken segments: Part 1, a sharp pattern-interrupt hook in the first 0-2 seconds (~5 words); Part 2, the core mystery or scientific explanation; Part 3, a surprising payoff that transitions naturally into the exact opening sentence repeated verbatim as the final sentence. Keep the existing warm, curious, emotionally engaging storytelling tone.',
     'Write only natural spoken Hindi or Hinglish in script and subtitleBeats. Never include segment labels, quotation marks, stage directions, bracketed text, or instructions in spoken text.',
-    'Split the exact spoken script into sequential subtitleBeats. Timestamps are seconds from the start, each beat is 1-4 seconds, text must match the spoken script exactly, and the final beat must end between 20 and 25 seconds. Highlight one important word per beat.',
+    'Split the exact spoken script into sequential subtitleBeats. Timestamps are seconds from the start, each beat is 1-4 seconds, text must match the spoken script exactly, and the final beat must end between 18 and 24 seconds. Highlight one important word per beat.',
     `CHANNEL CONTEXT:\nChannel title: ${channelContext.title || 'Not provided'}\nChannel description: ${(channelContext.description || 'Not provided').slice(0, 2000)}\nCreate content relevant to this channel. Do not invent facts about the channel.`,
     `RECENTLY PUBLISHED VIDEO HISTORY:\n${recentTopics}\nYou must NEVER repeat or closely mimic any of these recently published topics. Generate an entirely fresh, unique mind-blowing fact.`,
     'Do not invent performance data or claim that a concept is guaranteed to succeed.',
+    learning
+      ? `CHANNEL PERFORMANCE DIAGNOSIS (use as a testable direction, not a guarantee):\n${JSON.stringify(learning)}`
+      : 'No channel performance diagnosis is available; do not invent one.',
     'PROVEN TACTICS (use as guidance):',
     tactics.length
       ? tactics.map(({ title, impact, description }) => `- ${title} (${impact}): ${description}`).join('\n')
@@ -157,8 +214,9 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     typeof generated !== 'object' ||
     requiredStrings.some((field) => typeof generated[field] !== 'string') ||
     !script ||
-    spokenWordCount < 55 ||
-    spokenWordCount > 70 ||
+    spokenWordCount < 50 ||
+    spokenWordCount > 65 ||
+    !hasSeamlessLoop(script) ||
     subtitleScript !== script ||
     !Array.isArray(generated.tags) ||
     generated.tags.some((tag) => typeof tag !== 'string') ||
@@ -170,7 +228,9 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
       typeof beat.end !== 'number' ||
       beat.start < 0 ||
       beat.end <= beat.start ||
-      beat.end > 25 ||
+      beat.end > 24 ||
+      (index === 0 && (beat.start !== 0 || beat.end > 2)) ||
+      (index > 0 && beat.end - beat.start < 1) ||
       (index > 0 && beat.start < subtitleBeats[index - 1].end) ||
       typeof beat.text !== 'string' ||
       !beat.text.trim() ||
@@ -181,8 +241,8 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     throw new Error('Gemini response did not match the required video format.');
   }
   const finalBeatEnd = subtitleBeats[subtitleBeats.length - 1].end;
-  if (finalBeatEnd < 20 || finalBeatEnd > 25) {
-    throw new Error('Gemini subtitle timing did not span the required 20-25 seconds.');
+  if (finalBeatEnd < 18 || finalBeatEnd > 24) {
+    throw new Error('Gemini subtitle timing did not span the required 18-24 seconds.');
   }
 
   return {
@@ -195,12 +255,13 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
   };
 }
 
-export async function generateAutomatedShort(channelMemory, channelContext = {}, recentVideos = []) {
+export async function generateAutomatedShort(channelMemory, channelContext = {}, recentVideos = [], learning = null) {
   try {
     return await generateAutomatedShortFromGemini(
       channelMemory,
       channelContext,
       Array.isArray(recentVideos) ? recentVideos : [],
+      learning,
     );
   } catch (error) {
     console.warn(`[script] Gemini generation failed; using an unused fallback script: ${error.message}`);

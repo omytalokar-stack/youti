@@ -288,6 +288,64 @@ export async function fetchVideoAnalytics(channelId) {
   }));
 }
 
+export async function fetchRecentVideoPerformance(channelId) {
+  const recentVideos = (await fetchVideoCatalog(channelId)).slice(0, 10);
+  if (!recentVideos.length) return [];
+
+  const auth = await getAuthorizedYouTubeClient(channelId);
+  const analytics = google.youtubeAnalytics({ version: 'v2', auth });
+  const uploadDates = recentVideos
+    .map((video) => video.uploadDate)
+    .filter(Boolean)
+    .map((date) => new Date(date).toISOString().slice(0, 10));
+  const startDate = uploadDates.length
+    ? uploadDates.reduce((earliest, date) => (date < earliest ? date : earliest))
+    : new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const endDate = new Date().toISOString().slice(0, 10);
+  let response;
+  try {
+    response = await analytics.reports.query({
+      ids: `channel==${channelId}`,
+      startDate,
+      endDate,
+      metrics: 'views,averageViewDuration,averageViewPercentage',
+      dimensions: 'video',
+      filters: `video==${recentVideos.map((video) => video.videoId).join(',')}`,
+      maxResults: 10,
+    });
+  } catch (error) {
+    if (isYouTubeAnalyticsApiDisabled(error)) {
+      const message = 'YouTube Analytics API is disabled for the Google Cloud project used by this app. Enable it in Google Cloud Console, wait a few minutes, then refresh analytics.';
+      const configurationError = new Error(message, { cause: error });
+      configurationError.statusCode = 503;
+      configurationError.publicMessage = message;
+      throw configurationError;
+    }
+    throw error;
+  }
+
+  const metricsByVideoId = new Map((response.data.rows ?? []).map(
+    ([videoId, views, averageViewDuration, averageViewPercentage]) => [
+      videoId,
+      {
+        views: toNumber(views),
+        averageViewDuration: toNumber(averageViewDuration),
+        averageViewPercentage: toNumber(averageViewPercentage),
+      },
+    ],
+  ));
+  return recentVideos.map((video) => ({
+    videoId: video.videoId,
+    title: video.title,
+    uploadDate: video.uploadDate,
+    ...(metricsByVideoId.get(video.videoId) ?? {
+      views: 0,
+      averageViewDuration: 0,
+      averageViewPercentage: 0,
+    }),
+  }));
+}
+
 export async function fetchVideoCatalog(channelId) {
   const auth = await getAuthorizedYouTubeClient(channelId);
   const youtube = google.youtube({ version: 'v3', auth });

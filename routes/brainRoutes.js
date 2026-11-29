@@ -4,6 +4,7 @@ import { publishAutomatedShort } from '../services/automationService.js';
 import { claimChannelLease, releaseChannelLease } from '../services/automationLockService.js';
 import { markManualPublishAsScheduledSuccess } from '../services/automationScheduleStateService.js';
 import { generateAutomatedShort, generateChatResponse } from '../services/geminiService.js';
+import { refreshChannelBrain } from '../services/brainLearningService.js';
 import { fetchRecentVideoTopics } from '../services/scriptService.js';
 import { fetchChannelSummary } from '../services/youtubeService.js';
 
@@ -67,7 +68,8 @@ router.post('/cycle', asyncHandler(async (req, res) => {
   );
   const channel = await fetchChannelSummary(channelId.trim());
   const recentVideos = await fetchRecentVideoTopics(channelId.trim());
-  const generated = await generateAutomatedShort(memory, channel, recentVideos);
+  const { learning } = await refreshChannelBrain(memory, channelId.trim());
+  const generated = await generateAutomatedShort(memory, channel, recentVideos, learning);
   memory.lastAutonomousRun = new Date();
   await memory.save();
   return res.json({ generated, memory });

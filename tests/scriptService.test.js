@@ -37,9 +37,12 @@ test('fallback scripts come from a diverse pool and do not repeat consecutively'
   assert.notEqual(memory.lastFallbackScriptIndex, firstIndex);
   assert.notEqual(second.title, first.title);
   assert.equal(first.subtitleBeats.map(({ text }) => text).join(' '), first.script);
-  assert.ok(countSpokenWords(first.script) >= 55 && countSpokenWords(first.script) <= 70);
-  assert.equal(first.subtitleBeats.at(-1).end, 20 + ((countSpokenWords(first.script) - 55) / 15) * 5);
-  assert.ok(first.subtitleBeats.every(({ start, end }) => start >= 0 && end <= 25 && end > start));
+  assert.ok(countSpokenWords(first.script) >= 50 && countSpokenWords(first.script) <= 70);
+  assert.equal(first.subtitleBeats.at(-1).end, 18 + ((countSpokenWords(first.script) - 50) / 20) * 6);
+  assert.equal(first.subtitleBeats[0].end, 2);
+  assert.ok(first.subtitleBeats.every(({ start, end }) => start >= 0 && end <= 24 && end > start));
+  const opening = first.script.match(/[^.!?।]+[.!?।]?/u)[0].trim();
+  assert.ok(first.script.endsWith(opening));
 });
 
 test('every configured fallback script targets 55 to 70 spoken words', async () => {

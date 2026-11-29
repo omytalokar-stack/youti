@@ -69,19 +69,31 @@ export function selectTopicDirection(random = Math.random) {
 function createSubtitleBeats(script) {
   const words = script.trim().split(/\s+/);
   const wordsPerBeat = 4;
-  const durationSeconds = 20 + ((words.length - 55) / 15) * 5;
-  const secondsPerBeat = durationSeconds / Math.ceil(words.length / wordsPerBeat);
+  const durationSeconds = 18 + ((words.length - 50) / 20) * 6;
+  const beatCount = Math.ceil(words.length / wordsPerBeat);
 
-  return Array.from({ length: Math.ceil(words.length / wordsPerBeat) }, (_, index) => {
+  return Array.from({ length: beatCount }, (_, index) => {
     const beatWords = words.slice(index * wordsPerBeat, (index + 1) * wordsPerBeat);
     const highlightedWord = beatWords[beatWords.length - 1].replace(/[.,!?।]+$/u, '');
+    const start = index === 0
+      ? 0
+      : 2 + ((durationSeconds - 2) * (index - 1)) / (beatCount - 1);
+    const end = index === 0
+      ? 2
+      : 2 + ((durationSeconds - 2) * index) / (beatCount - 1);
     return {
-      start: index * secondsPerBeat,
-      end: Math.min((index + 1) * secondsPerBeat, durationSeconds),
+      start,
+      end,
       text: beatWords.join(' '),
       highlightedWord,
     };
   });
+}
+
+function makeLoopingScript(script) {
+  const sentences = script.match(/[^.!?।]+[.!?।]?/gu)?.map((sentence) => sentence.trim()).filter(Boolean) ?? [];
+  if (sentences.length < 2) return script.trim();
+  return `${sentences.slice(0, -1).join(' ')} ${sentences[0]}`.trim();
 }
 
 export async function generateFallbackShort(channelMemory, random = Math.random) {
@@ -90,25 +102,25 @@ export async function generateFallbackShort(channelMemory, random = Math.random)
     throw new Error('The fallback script pool must contain at least 20 scripts.');
   }
 
-  const previousIndex = channelMemory.lastFallbackScriptIndex;
-  const availableIndexes = fallbackScripts
-    .map((_, index) => index)
-    .filter((index) => index !== previousIndex);
-  const selection = availableIndexes[Math.floor(random() * availableIndexes.length)];
-  const fallback = fallbackScripts[selection];
-  if (
-    countSpokenWords(fallback?.script ?? '') < 55 ||
-    countSpokenWords(fallback?.script ?? '') > 70 ||
-    typeof fallback?.hook !== 'string' ||
-    typeof fallback.script !== 'string' ||
-    typeof fallback.title !== 'string' ||
-    typeof fallback.description !== 'string' ||
-    !Array.isArray(fallback.tags)
-  ) {
-    throw new Error(`Fallback script at index ${selection} is invalid.`);
+  const eligibleScripts = fallbackScripts
+    .map((fallback, index) => ({ fallback, index, script: makeLoopingScript(fallback.script ?? '') }))
+    .filter(({ fallback, script }) =>
+      countSpokenWords(script) >= 50 &&
+      countSpokenWords(script) <= 70 &&
+      typeof fallback?.hook === 'string' &&
+      typeof fallback?.title === 'string' &&
+      typeof fallback?.description === 'string' &&
+      Array.isArray(fallback?.tags),
+    );
+  if (eligibleScripts.length < 2) {
+    throw new Error('At least two valid loopable fallback scripts are required.');
   }
+  const previousIndex = channelMemory.lastFallbackScriptIndex;
+  const availableScripts = eligibleScripts.filter(({ index }) => index !== previousIndex);
+  const selected = availableScripts[Math.floor(random() * availableScripts.length)];
+  const { fallback, index: selection, script } = selected;
 
   channelMemory.lastFallbackScriptIndex = selection;
   await channelMemory.save();
-  return { ...fallback, subtitleBeats: createSubtitleBeats(fallback.script) };
+  return { ...fallback, script, subtitleBeats: createSubtitleBeats(script) };
 }

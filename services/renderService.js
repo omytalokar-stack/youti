@@ -1,24 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import ffmpeg from 'fluent-ffmpeg';
+import { createCinematicVisuals } from './cinematicVisualService.js';
 import { fitSubtitleBeatsToDuration } from './subtitleTiming.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BACKGROUND_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'backgrounds');
 const SFX_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'sfx');
 const AUDIO_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'audio');
 const FONT_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'fonts');
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
-const MAX_DURATION_SECONDS = 25;
-const FFMPEG_TIMEOUT_MS = 480 * 1000;
+const MIN_DURATION_SECONDS = 18;
+const MAX_DURATION_SECONDS = 24;
+const FFMPEG_TIMEOUT_MS = 45 * 1000;
 const VIDEO_WIDTH = 720;
 const VIDEO_HEIGHT = 1280;
 const VIDEO_FPS = 24;
-const FALLBACK_BACKGROUND = `color=c=0x202044:s=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:r=${VIDEO_FPS},format=yuv420p`;
 const executeFile = promisify(execFile);
 
 if (process.env.FFMPEG_PATH) {
@@ -62,38 +62,6 @@ async function findBoldFont() {
     }
   }
   return null;
-}
-
-async function createFallbackBackground(outputPath, durationSeconds) {
-  const ffmpegPath = process.env.FFMPEG_PATH || (process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-  try {
-    await executeFile(ffmpegPath, [
-      '-y',
-      '-f', 'lavfi',
-      '-i', FALLBACK_BACKGROUND,
-      '-t', String(durationSeconds),
-      '-an',
-      '-c:v', 'libx264',
-      '-threads', '1',
-      '-filter_threads', '1',
-      '-filter_complex_threads', '1',
-      '-preset', 'ultrafast',
-      '-tune', 'fastdecode',
-      '-crf', '28',
-      '-maxrate', '4M',
-      '-bufsize', '2M',
-      '-pix_fmt', 'yuv420p',
-      '-r', String(VIDEO_FPS),
-      outputPath,
-    ], {
-      windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024,
-      timeout: FFMPEG_TIMEOUT_MS,
-      killSignal: 'SIGKILL',
-    });
-  } catch (error) {
-    throw new Error(`Could not create fallback gradient background: ${error.message}`, { cause: error });
-  }
 }
 
 async function createFallbackMusic(outputPath) {
@@ -142,57 +110,6 @@ function escapeFilterPath(filePath) {
     .replaceAll(',', '\\,');
 }
 
-function escapeAssText(text) {
-  return text
-    .replaceAll('\\', '\\\\')
-    .replaceAll('{', '\\{')
-    .replaceAll('}', '\\}')
-    .replaceAll('\r', '')
-    .replaceAll('\n', '\\N');
-}
-
-function formatAssTime(value) {
-  const centiseconds = Math.round(value * 100);
-  const hours = Math.floor(centiseconds / 360000);
-  const minutes = Math.floor((centiseconds % 360000) / 6000);
-  const seconds = Math.floor((centiseconds % 6000) / 100);
-  const remainder = centiseconds % 100;
-  return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(remainder).padStart(2, '0')}`;
-}
-
-function wrapSubtitleText(text) {
-  const maxLineLength = 18;
-  const words = text.trim().split(/\s+/);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    if (line && `${line} ${word}`.length > maxLineLength) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = line ? `${line} ${word}` : word;
-    }
-  }
-  if (line) {
-    lines.push(line);
-  }
-  return lines.join('\n');
-}
-
-function highlightBeat(text, highlightedWord) {
-  const escapedText = escapeAssText(wrapSubtitleText(text).toUpperCase());
-  const escapedWord = escapeAssText(highlightedWord.toUpperCase());
-  const wordIndex = escapedText.toUpperCase().indexOf(escapedWord.toUpperCase());
-  if (wordIndex < 0) {
-    return escapedText;
-  }
-
-  const before = escapedText.slice(0, wordIndex);
-  const word = escapedText.slice(wordIndex, wordIndex + escapedWord.length);
-  const after = escapedText.slice(wordIndex + escapedWord.length);
-  return `${before}{\\c&H0000E6FF&\\b1}${word}{\\rDefault}${after}`;
-}
-
 function splitHookLines(hook) {
   const normalized = hook
     .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
@@ -221,29 +138,6 @@ function splitHookLines(hook) {
     }
   }
   return secondLine ? `${firstLine}\n${secondLine}` : firstLine;
-}
-
-function createAssContent(subtitleBeats) {
-  const fontName = (process.env.SUBTITLE_FONT || 'Noto Sans Devanagari').replaceAll(',', '');
-  const header = [
-    '[Script Info]',
-    'ScriptType: v4.00+',
-    `PlayResX: ${VIDEO_WIDTH}`,
-    `PlayResY: ${VIDEO_HEIGHT}`,
-    'WrapStyle: 2',
-    'ScaledBorderAndShadow: yes',
-    '',
-    '[V4+ Styles]',
-    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},55,&H00FFFFFF,&H0000E6FF,&H00101010,&H64000000,-1,0,0,0,100,100,0,0,1,4,2,2,46,46,433,1`,
-    '',
-    '[Events]',
-    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-  ];
-  const events = subtitleBeats.map((beat) =>
-    `Dialogue: 0,${formatAssTime(beat.start)},${formatAssTime(beat.end)},Default,,0,0,0,,${highlightBeat(beat.text, beat.highlightedWord)}`,
-  );
-  return `${header.concat(events).join('\n')}\n`;
 }
 
 function probeDuration(filePath) {
@@ -285,23 +179,23 @@ function getFfmpegFilters() {
 export async function assertFfmpegAvailable() {
   try {
     const filters = await getFfmpegFilters();
-    if (
-      !/^\s*[.\w]{2,3}\s+subtitles\s+V->V\b/m.test(filters) ||
-      !/^\s*[.\w]{2,3}\s+drawtext\s+V->V\b/m.test(filters)
-    ) {
-      throw new Error('The installed FFmpeg build must include both the subtitles/libass and drawtext filters.');
+    if (!/^\s*[.\w]{2,3}\s+drawtext\s+V->V\b/m.test(filters)) {
+      throw new Error('The installed FFmpeg build must include the drawtext filter.');
     }
   } catch (error) {
     throw new Error(
-      `FFmpeg is required to render videos. Install an FFmpeg build with libass, or set FFMPEG_PATH and FFPROBE_PATH. ${error.message}`,
+      `FFmpeg is required to render videos. Install an FFmpeg build with drawtext, or set FFMPEG_PATH and FFPROBE_PATH. ${error.message}`,
       { cause: error },
     );
   }
 }
 
-export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPath }) {
+export async function renderShort({ voiceoverPath, hook, script, visualMood, subtitleBeats, outputPath }) {
   if (!Array.isArray(subtitleBeats) || subtitleBeats.length === 0) {
     throw new Error('At least one timestamped subtitle beat is required to render a Short.');
+  }
+  if (typeof script !== 'string' || !script.trim()) {
+    throw new Error('A voiceover script is required to plan cinematic visuals.');
   }
   const voiceover = await stat(voiceoverPath).catch((error) => {
     throw new Error(`Voiceover file is unavailable: ${error.message}`, { cause: error });
@@ -312,8 +206,10 @@ export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPa
 
   await assertFfmpegAvailable();
   const voiceDurationSeconds = await probeDuration(voiceoverPath);
-  if (voiceDurationSeconds > MAX_DURATION_SECONDS) {
-    throw new Error(`Voiceover is ${voiceDurationSeconds.toFixed(1)} seconds long; Shorts are limited to ${MAX_DURATION_SECONDS} seconds.`);
+  if (voiceDurationSeconds < MIN_DURATION_SECONDS || voiceDurationSeconds > MAX_DURATION_SECONDS) {
+    throw new Error(
+      `Voiceover is ${voiceDurationSeconds.toFixed(1)} seconds long; Shorts must be between ${MIN_DURATION_SECONDS} and ${MAX_DURATION_SECONDS} seconds.`,
+    );
   }
   const fittedSubtitleBeats = fitSubtitleBeatsToDuration(subtitleBeats, voiceDurationSeconds);
   if (fittedSubtitleBeats !== subtitleBeats) {
@@ -322,30 +218,26 @@ export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPa
   await mkdir(TEMP_DIRECTORY, { recursive: true });
   await mkdir(FONT_DIRECTORY, { recursive: true });
   await mkdir(path.dirname(outputPath), { recursive: true });
-  const subtitlePath = path.join(TEMP_DIRECTORY, `subtitles-${randomUUID()}.ass`);
-  let fallbackBackgroundPath;
+  const visualWorkDirectory = await mkdtemp(path.join(TEMP_DIRECTORY, 'cinematic-'));
   let hookTextPath;
   const generatedAudioPaths = [];
 
   try {
-    await writeFile(subtitlePath, createAssContent(fittedSubtitleBeats), 'utf8');
     hookTextPath = path.join(TEMP_DIRECTORY, `hook-${randomUUID()}.txt`);
     await writeFile(hookTextPath, splitHookLines(hook?.trim() || fittedSubtitleBeats[0].text), 'utf8');
     const boldFontPath = await findBoldFont();
-    const backgrounds = await listFiles(BACKGROUND_DIRECTORY, new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v']));
     const audioExtensions = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac']);
     const [soundEffects, audioTracks] = await Promise.all([
       listFiles(SFX_DIRECTORY, audioExtensions),
       listFiles(AUDIO_DIRECTORY, audioExtensions),
     ]);
-    let background = backgrounds.length
-      ? backgrounds[Math.floor(Math.random() * backgrounds.length)]
-      : null;
-    if (!background) {
-      fallbackBackgroundPath = path.join(TEMP_DIRECTORY, `gradient-${randomUUID()}.mp4`);
-      await createFallbackBackground(fallbackBackgroundPath, voiceDurationSeconds);
-      background = fallbackBackgroundPath;
-    }
+    const visuals = await createCinematicVisuals({
+      script,
+      durationSeconds: voiceDurationSeconds,
+      subtitleBeats: fittedSubtitleBeats,
+      visualMood,
+      workDirectory: visualWorkDirectory,
+    });
     const allAudioFiles = [...soundEffects, ...audioTracks];
     const musicFilePattern = /(?:ambient|bgm|music|suspense|tension)/i;
     const backgroundMusicFiles = allAudioFiles.filter((file) =>
@@ -371,37 +263,70 @@ export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPa
     if (!soundEffect) {
       console.info('[render] No SFX asset found; rendering voiceover with ducked background music only.');
     }
-    const subtitleFilter = `subtitles=filename='${escapeFilterPath(subtitlePath)}':fontsdir='${escapeFilterPath(FONT_DIRECTORY)}'`;
     const hookFont = boldFontPath
       ? `fontfile='${escapeFilterPath(boldFontPath)}'`
       : "font='Sans'";
     let hookCardFilter;
     try {
-      hookCardFilter = `drawbox=x=36:y=345:w=648:h=200:color=black@0.7:t=fill:enable='between(t,0,0.5)',drawtext=${hookFont}:textfile='${escapeFilterPath(hookTextPath)}':fontcolor=0xFFE600:fontsize=55:borderw=3:bordercolor=black:shadowcolor=black@0.85:shadowx=3:shadowy=4:x=(w-text_w)/2:y=h*0.27+(200-text_h)/2:line_spacing=8:enable='between(t,0,0.5)'`;
+      hookCardFilter = `drawbox=x=36:y=345:w=648:h=200:color=black@0.7:t=fill:enable='between(t,0,2)',drawtext=${hookFont}:textfile='${escapeFilterPath(hookTextPath)}':fontcolor=0xFFE600:fontsize=55:borderw=3:bordercolor=black:shadowcolor=black@0.85:shadowx=3:shadowy=4:x=(w-text_w)/2:y=h*0.27+(200-text_h)/2:line_spacing=8:enable='between(t,0,2)'`;
     } catch (error) {
       console.warn(`[render] Could not configure the hook card; rendering without it: ${error.message}`);
     }
 
     const createVideoFilter = (includeHookCard) => {
-      const filters = [
-        `scale=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:force_original_aspect_ratio=decrease`,
-        `pad=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2`,
-        'setsar=1',
-        `fps=${VIDEO_FPS}`,
-      ];
+      const filters = [];
+      const sceneLabels = [];
+      visuals.scenes.forEach((scene, index) => {
+        const sceneDuration = (scene.end - scene.start).toFixed(3);
+        const zoom = scene.mediaType === 'image'
+          ? "zoompan=z='min(zoom+0.00055,1.04)':d=1"
+          : "zoompan=z='min(zoom+0.0003,1.025)':d=1";
+        const label = `scene${index}`;
+        filters.push(
+          `[${index}:v]scale=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT},setsar=1,fps=${VIDEO_FPS},${zoom}:s=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:fps=${VIDEO_FPS},trim=duration=${sceneDuration},setpts=PTS-STARTPTS[${label}]`,
+        );
+        sceneLabels.push(`[${label}]`);
+      });
+      filters.push(`${sceneLabels.join('')}concat=n=${visuals.scenes.length}:v=1:a=0[vbase]`);
+      let currentVideo = 'vbase';
+      visuals.scenes.forEach((scene, index) => {
+        const inputIndex = visuals.scenes.length + index;
+        const outputLabel = `polished${index}`;
+        filters.push(
+          `[${currentVideo}][${inputIndex}:v]overlay=x='2*sin(t*0.7)':y='3*cos(t*0.55)':shortest=1:eof_action=pass:enable='between(t,${scene.start.toFixed(3)},${scene.end.toFixed(3)})'[${outputLabel}]`,
+        );
+        currentVideo = outputLabel;
+      });
+      const captionInputIndex = visuals.scenes.length * 2;
+      const captionRowHeight = visuals.captions.rowHeight;
+      const captionRowExpression = visuals.captions.cues
+        .map((caption, index) =>
+          `if(between(t,${caption.start.toFixed(3)},${caption.end.toFixed(3)}),${index * captionRowHeight},`,
+        )
+        .join('')
+        + `${visuals.captions.cues.length * captionRowHeight}`
+        + ')'.repeat(visuals.captions.cues.length);
+      filters.push(
+        `[${captionInputIndex}:v]crop=${VIDEO_WIDTH}:${captionRowHeight}:0:'${captionRowExpression}'[activecaption]`,
+      );
+      filters.push(`[${currentVideo}][activecaption]overlay=0:850:shortest=1:eof_action=pass[captioned]`);
+      currentVideo = 'captioned';
       if (includeHookCard && hookCardFilter) {
-        filters.push(hookCardFilter);
+        filters.push(`[${currentVideo}]${hookCardFilter}[vhook]`);
+        currentVideo = 'vhook';
       }
-      filters.push(subtitleFilter);
-      return `[0:v]${filters.join(',')}[vout]`;
+      filters.push(`[${currentVideo}]format=yuv420p[vout]`);
+      return filters;
     };
+    const voiceoverInputIndex = visuals.scenes.length * 2 + 1;
+    const musicInputIndex = voiceoverInputIndex + 1;
     const audioFilters = [
-      '[1:a]aresample=44100,aformat=channel_layouts=mono,volume=1[voice]',
-      '[2:a]aresample=44100,aformat=channel_layouts=mono,volume=0.12[bgm]',
+      `[${voiceoverInputIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=1[voice]`,
+      `[${musicInputIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=0.12[bgm]`,
     ];
     if (soundEffect) {
       audioFilters.push(
-        '[3:a]aresample=44100,aformat=channel_layouts=mono,atrim=duration=1.5,asetpts=PTS-STARTPTS,volume=0.85[sfx]',
+        `[${musicInputIndex + 1}:a]aresample=44100,aformat=channel_layouts=mono,atrim=duration=1.5,asetpts=PTS-STARTPTS,volume=0.85[sfx]`,
         '[voice][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
       );
     } else {
@@ -409,7 +334,7 @@ export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPa
         '[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
       );
     }
-    const renderVideo = (videoFilter) => new Promise((resolve, reject) => {
+    const renderVideo = (videoFilters) => new Promise((resolve, reject) => {
       const command = ffmpeg();
       let settled = false;
       let timeout;
@@ -425,14 +350,23 @@ export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPa
         clearTimeout(timeout);
         resolve();
       };
-      command.input(background).inputOptions(['-stream_loop', '-1']);
+      visuals.scenes.forEach((scene) => {
+        command.input(scene.mediaPath);
+        command.inputOptions(scene.mediaType === 'image'
+          ? ['-loop', '1', '-framerate', String(VIDEO_FPS)]
+          : ['-stream_loop', '-1']);
+      });
+      for (const scene of visuals.scenes) {
+        command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
+      }
+      command.input(visuals.captions.path).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
       command.input(voiceoverPath);
       command.input(backgroundMusic).inputOptions(['-stream_loop', '-1']);
       if (soundEffect) {
         command.input(soundEffect);
       }
 
-      command.complexFilter([videoFilter, ...audioFilters]);
+      command.complexFilter([...videoFilters, ...audioFilters]);
       command.outputOptions([
         '-threads', '1',
         '-tune', 'fastdecode',
@@ -507,9 +441,8 @@ export async function renderShort({ voiceoverPath, hook, subtitleBeats, outputPa
     return { outputPath, durationSeconds };
   } finally {
     await Promise.all([
-      rm(subtitlePath, { force: true }),
+      rm(visualWorkDirectory, { recursive: true, force: true }),
       ...(hookTextPath ? [rm(hookTextPath, { force: true })] : []),
-      ...(fallbackBackgroundPath ? [rm(fallbackBackgroundPath, { force: true })] : []),
       ...generatedAudioPaths.map((filePath) => rm(filePath, { force: true })),
     ]);
   }

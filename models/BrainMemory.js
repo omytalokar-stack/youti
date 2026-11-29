@@ -21,12 +21,46 @@ const mistakeLogSchema = new mongoose.Schema(
   { _id: true },
 );
 
+const videoMetricSchema = new mongoose.Schema(
+  {
+    videoId: { type: String, required: true, trim: true },
+    title: { type: String, default: '' },
+    uploadDate: { type: Date, default: null },
+    views: { type: Number, default: 0, min: 0 },
+    averageViewDuration: { type: Number, default: 0, min: 0 },
+    averageViewPercentage: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false },
+);
+
+const experimentNoteSchema = new mongoose.Schema(
+  {
+    hookAngle: { type: String, required: true, trim: true },
+    visualMood: { type: String, required: true, trim: true },
+    pacing: { type: String, required: true, trim: true },
+    note: { type: String, required: true, trim: true },
+    basedOnVideoIds: { type: [String], default: [] },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: true },
+);
+
 const brainMemorySchema = new mongoose.Schema(
   {
     channelId: { type: String, required: true, unique: true, trim: true },
     selfCorrectionMode: { type: Boolean, default: true },
     provenTactics: { type: [provenTacticSchema], default: [] },
     mistakeLogs: { type: [mistakeLogSchema], default: [] },
+    recentVideoMetrics: { type: [videoMetricSchema], default: [] },
+    brainDiagnosis: {
+      diagnosis: { type: String, default: '' },
+      hookAngle: { type: String, default: '' },
+      visualMood: { type: String, default: '' },
+      pacing: { type: String, default: '' },
+      experimentNote: { type: String, default: '' },
+      generatedAt: { type: Date, default: null },
+    },
+    experimentNotes: { type: [experimentNoteSchema], default: [] },
     lastAutonomousRun: { type: Date, default: null },
     lastFallbackScriptIndex: { type: Number, default: -1, min: -1 },
   },
