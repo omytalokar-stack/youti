@@ -4,7 +4,26 @@ import {
   buildSceneClipCommand,
   buildSceneClipOutputOptions,
   buildSceneVideoFilter,
+  generateSceneCodeWithFallback,
 } from '../services/renderService.js';
+
+test('scene-code generation failures use the keyword-driven fallback instead of aborting render', async () => {
+  const script = 'Dimaag waqt ka jaal pehchanta hai.';
+  const subtitleBeats = [{ start: 0, end: 4, text: script }];
+  const sceneCode = await generateSceneCodeWithFallback({
+    script,
+    durationSeconds: 4,
+    subtitleBeats,
+    visualMood: 'dark and suspenseful',
+    requestSceneCode: async () => {
+      throw new Error('all Gemini models failed');
+    },
+  });
+
+  assert.equal(sceneCode.length, 1);
+  assert.equal(sceneCode[0].narrationSlice, script);
+  assert.ok(sceneCode[0].elements.some(({ icon }) => icon === 'hourglass'));
+});
 
 test('scene clip commands explicitly map the labeled video output', () => {
   const command = buildSceneClipCommand({

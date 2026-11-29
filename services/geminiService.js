@@ -12,7 +12,7 @@ import {
 } from './scriptService.js';
 import { normalizeSeoMetadata } from './seoMetadata.js';
 
-const SCRIPT_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const CHAT_MODELS = SCRIPT_MODELS;
 const SCRIPT_RESPONSE_SCHEMA = {
   type: Type.OBJECT,

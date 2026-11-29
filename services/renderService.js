@@ -11,6 +11,7 @@ import {
   CINEMATIC_FRAME_WIDTH,
   createAssSubtitleContent,
   createCinematicVisuals,
+  createFallbackPlan,
 } from './cinematicVisualService.js';
 import { generateCinematicSceneCode } from './geminiService.js';
 import { fitSubtitleBeatsToDuration } from './subtitleTiming.js';
@@ -435,6 +436,29 @@ async function mixFinalAudio({
   await runFfmpegCommand(command, outputPath, 'audio mix and final mux');
 }
 
+export async function generateSceneCodeWithFallback({
+  script,
+  durationSeconds,
+  subtitleBeats,
+  visualMood,
+  requestSceneCode = generateCinematicSceneCode,
+}) {
+  try {
+    return await requestSceneCode({
+      script,
+      durationSeconds,
+      subtitleBeats,
+      visualMood,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `[visuals] Gemini scene code generation failed; using keyword-driven story visuals: ${message}`,
+    );
+    return createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats);
+  }
+}
+
 export async function renderShort({
   voiceoverPath,
   hook,
@@ -486,7 +510,7 @@ export async function renderShort({
       listFiles(SFX_DIRECTORY, audioExtensions),
       listFiles(AUDIO_DIRECTORY, audioExtensions),
     ]);
-    const generatedSceneCode = sceneCode ?? await generateCinematicSceneCode({
+    const generatedSceneCode = sceneCode ?? await generateSceneCodeWithFallback({
       script,
       durationSeconds: voiceDurationSeconds,
       subtitleBeats: fittedSubtitleBeats,

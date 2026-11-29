@@ -27,8 +27,13 @@ export function getGeminiApiKeys() {
 }
 
 export function removeUndefinedConfigValues(value) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
   if (Array.isArray(value)) {
-    return value.filter((item) => item !== undefined).map(removeUndefinedConfigValues);
+    return value
+      .filter((item) => item !== undefined && item !== null)
+      .map(removeUndefinedConfigValues);
   }
   if (
     value &&
@@ -37,7 +42,7 @@ export function removeUndefinedConfigValues(value) {
   ) {
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([, item]) => item !== undefined)
+        .filter(([, item]) => item !== undefined && item !== null)
         .map(([key, item]) => [key, removeUndefinedConfigValues(item)]),
     );
   }
