@@ -10,6 +10,7 @@ import {
   generateFallbackShort,
   selectTopicDirection,
 } from './scriptService.js';
+import { normalizeSeoMetadata } from './seoMetadata.js';
 
 const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const CHAT_MODELS = SCRIPT_MODELS;
@@ -23,8 +24,8 @@ const SCRIPT_RESPONSE_SCHEMA = {
     tags: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
-      minItems: '1',
-      maxItems: '10',
+      minItems: '12',
+      maxItems: '15',
     },
     subtitleBeats: {
       type: Type.ARRAY,
@@ -92,6 +93,33 @@ export function sanitizeSpokenText(text) {
     .trim();
 
   return sanitized;
+}
+
+export function selectContentStrategy(learning, random = Math.random) {
+  const winningTopics = Array.isArray(learning?.winningTopics)
+    ? learning.winningTopics.filter((topic) => typeof topic === 'string' && topic.trim())
+    : [];
+  const winningHookPatterns = Array.isArray(learning?.winningHookPatterns)
+    ? learning.winningHookPatterns.filter((pattern) => typeof pattern === 'string' && pattern.trim())
+    : [];
+  const topKeywords = Array.isArray(learning?.topKeywords)
+    ? learning.topKeywords.filter((keyword) => typeof keyword === 'string' && keyword.trim())
+    : [];
+  if (!winningTopics.length || random() >= 0.7) {
+    return { type: 'explore', winningTopics, winningHookPatterns, topKeywords };
+  }
+  const topicIndex = Math.floor(random() * winningTopics.length);
+  return {
+    type: 'winner',
+    topic: winningTopics[topicIndex],
+    hookPattern: winningHookPatterns.length
+      ? winningHookPatterns[Math.floor(random() * winningHookPatterns.length)]
+      : '',
+    keywords: topKeywords,
+    winningTopics,
+    winningHookPatterns,
+    topKeywords,
+  };
 }
 
 async function generateContent(contents, config, models) {
@@ -192,24 +220,29 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     : [];
   const tactics = channelMemory.provenTactics ?? [];
   const topicDirection = selectTopicDirection();
+  const contentStrategy = selectContentStrategy(learning);
   const recentTopics = formatRecentVideoTopics(recentVideos);
   const systemInstruction = [
     'You are Dimag AI, a YouTube Shorts writing assistant.',
     'Create an original short-form video concept and return only valid JSON with exactly these fields:',
     '{"hook":"string","script":"string","title":"string","description":"string","tags":["string"],"subtitleBeats":[{"start":0,"end":2,"text":"spoken phrase","highlightedWord":"word"}]}.',
     'Follow the supplied response schema exactly; do not add fields or wrap the JSON in markdown.',
-    'Choose one specific topic yourself from the channel niche and context; do not ask the user for a topic. Prefer reliable, well-established facts and avoid precise claims you cannot support.',
-    `TOPIC DIRECTION: Use the category "${topicDirection.category}" and explore this sub-niche: "${topicDirection.subNiche}". Choose a specific, factual angle that is not covered by the recent history.`,
+    'CHANNEL SEO IDENTITY (stay inside this audience cluster): Dark Psychology, Human Behavior, Chanakya Niti, and Success Mindset, explained in natural Hindi/Hinglish. Do not jump to unrelated space, animal, general science, or random history niches. Choose one specific, reliable angle within the identity and do not invent facts.',
+    `TOPIC DIRECTION: Use "${topicDirection.category}" and explore "${topicDirection.subNiche}" only when it fits the channel identity.`,
     'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 56 to 64 words (target 19 to 23 seconds at normal TTS speed). Count only spoken words in script.',
     'Structure the script into 3 clear spoken segments: Part 1, a sharp pattern-interrupt hook in the first 0-2 seconds (~5 words); Part 2, the core mystery or scientific explanation; Part 3, a surprising payoff that transitions naturally into the exact opening sentence repeated verbatim as the final sentence. Keep the existing warm, curious, emotionally engaging storytelling tone.',
     'Write only natural spoken Hindi or Hinglish in script and subtitleBeats. Never include segment labels, quotation marks, stage directions, bracketed text, or instructions in spoken text.',
     'Split the exact spoken script into sequential subtitleBeats. Timestamps are seconds from the start, each beat is 1-4 seconds, text must match the spoken script exactly, and the final beat must end between 18 and 24 seconds. Highlight one important word per beat.',
+    'SEO METADATA: Title must be under 55 characters including #Shorts, have a curiosity gap, include 1-2 relevant high-search Hindi/Hinglish keywords, and avoid spammy symbols. Description must have exactly five non-empty lines: first two lines contain searchable topic/niche keywords; next two lines are a concise story summary; final line is exactly "#Shorts #PsychologyFacts #HindiFacts #Mindset #ChanakyaNiti". Generate 12-15 distinct high-intent long-tail and broad Hindi/Hinglish search tags; avoid duplicates and keep all tags under 500 characters total.',
     `CHANNEL CONTEXT:\nChannel title: ${channelContext.title || 'Not provided'}\nChannel description: ${(channelContext.description || 'Not provided').slice(0, 2000)}\nCreate content relevant to this channel. Do not invent facts about the channel.`,
     `RECENTLY PUBLISHED VIDEO HISTORY:\n${recentTopics}\nYou must NEVER repeat or closely mimic any of these recently published topics. Generate an entirely fresh, unique mind-blowing fact.`,
     'Do not invent performance data or claim that a concept is guaranteed to succeed.',
     learning
       ? `CHANNEL PERFORMANCE DIAGNOSIS (use as a testable direction, not a guarantee):\n${JSON.stringify(learning)}`
       : 'No channel performance diagnosis is available; do not invent one.',
+    contentStrategy.type === 'winner'
+      ? `WINNER-LED VIDEO (70% training path): Build on this proven topic without copying its script: "${contentStrategy.topic}". Use these proven hook patterns as inspiration, not verbatim text: ${contentStrategy.hookPattern || 'none recorded'}. Prioritize these proven search keywords: ${contentStrategy.keywords.join(', ') || 'none recorded'}.`
+      : `EXPLORATION VIDEO (30% training path): Test a fresh hook and a new sub-angle inside the locked channel SEO identity. Do not reuse these winning topics: ${contentStrategy.winningTopics.join('; ') || 'none recorded'}.`,
     'PROVEN TACTICS (use as guidance):',
     tactics.length
       ? tactics.map(({ title, impact, description }) => `- ${title} (${impact}): ${description}`).join('\n')
@@ -267,7 +300,11 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     !hasSeamlessLoop(script) ||
     subtitleScript !== script ||
     !Array.isArray(generated.tags) ||
-    generated.tags.some((tag) => typeof tag !== 'string') ||
+    generated.tags.length < 12 ||
+    generated.tags.length > 15 ||
+    generated.tags.some((tag) => typeof tag !== 'string' || !tag.trim()) ||
+    !generated.title.trim() ||
+    !generated.description.trim() ||
     !Array.isArray(subtitleBeats) ||
     subtitleBeats.length === 0 ||
     subtitleBeats.some((beat, index) =>
@@ -293,12 +330,18 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     throw new Error('Gemini subtitle timing did not span the required 18-24 seconds.');
   }
 
-  return {
-    hook: generated.hook,
-    script,
+  const seo = normalizeSeoMetadata({
     title: generated.title,
     description: generated.description,
     tags: generated.tags,
+    script,
+  });
+  return {
+    hook: generated.hook,
+    script,
+    title: seo.title,
+    description: seo.description,
+    tags: seo.tags,
     subtitleBeats,
   };
 }
@@ -313,7 +356,7 @@ export async function generateAutomatedShort(channelMemory, channelContext = {},
     );
   } catch (error) {
     console.warn(`[script] Gemini generation failed; using an unused fallback script: ${error.message}`);
-    return generateFallbackShort(channelMemory);
+    return normalizeSeoMetadata(await generateFallbackShort(channelMemory));
   }
 }
 

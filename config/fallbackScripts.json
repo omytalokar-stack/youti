@@ -53,14 +53,16 @@
     "script": "Tumhari memory phone ki video file jaisi exact recording nahi hoti. Jab tum koi purana moment yaad karte ho, dimaag usse stored pieces se dobara reconstruct karta hai; mood, naye facts aur kisi ki baat details ko badal sakti hain. Isi wajah se do log ek hi event ko alag yaad kar sakte hain, bina jaan bujhkar jhooth bole. Tumhari kaunsi childhood memory sabse clear lagti hai?",
     "title": "Dimaag Memories Ko Replay Nahi Karta",
     "description": "Human memory reconstruction ke baare mein ek psychology fact.",
-    "tags": ["psychology", "brain", "memory"]
+    "tags": ["psychology", "brain", "memory"],
+    "channelNiche": "psychology_hindi"
   },
   {
     "hook": "Neend ke dauraan dimaag memories ko organize karta hai.",
     "script": "Neend mein dimaag band nahi hota; woh din bhar ke experiences ko process karta rehta hai. Research batati hai ki sleep memory consolidation aur learning mein madad karti hai, halanki har detail permanently save nahi hoti. Dimaag kuch information ko strengthen karta hai aur kuch ko bhoolne deta hai, jo attention aur future learning ke liye useful ho sakta hai. Tum padhai ke baad achchi neend lete ho?",
     "title": "Neend Memories Ko Kaise Sambhalti Hai?",
     "description": "Sleep aur memory consolidation ka connection.",
-    "tags": ["psychology", "sleep", "brain"]
+    "tags": ["psychology", "sleep", "brain"],
+    "channelNiche": "psychology_hindi"
   },
   {
     "hook": "Octopus ke teen hearts hote hain.",
@@ -138,5 +140,37 @@
     "title": "Mariana Trench Ka Crushing Pressure",
     "description": "Deep ocean pressure ka scale samajhiye.",
     "tags": ["ocean", "mariana", "science"]
+  },
+  {
+    "hook": "Log tumhari baat se pehle tumhari khamoshi notice karte hain.",
+    "script": "Log aksar tumhari baat se pehle tumhari khamoshi notice karte hain. Jab tum jawab dene se pehle rukte ho, saamne wala khaali jagah apni assumptions se bhar sakta hai. Isliye ek pause kabhi confidence lagta hai, kabhi hesitation; sirf ek gesture se kisi ka character decide nahi hota. Repeated behavior aur context ko saath dekho. Log aksar tumhari baat se pehle tumhari khamoshi notice karte hain.",
+    "title": "Khamoshi Ko Log Kaise Samajhte Hain?",
+    "description": "Human behavior aur body language ko context mein samajhne ki psychology.",
+    "tags": ["human behavior hindi", "body language hindi", "psychology facts"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Confirmation bias tumhari soch ko ek taraf jhuka sakta hai.",
+    "script": "Confirmation bias tumhe apni galti se bachata hua lag sakta hai. Dimaag unhi examples ko notice karta hai jo bani belief ko support karein, aur opposite evidence ko kam importance deta hai. Apna opinion check karte waqt pucho, kaunsa fact mujhe galat prove kar sakta hai? Ye sawaal soch ko fair banata hai. Confirmation bias tumhe apni galti se bachata hua lag sakta hai.",
+    "title": "Confirmation Bias Ka Mind Trap",
+    "description": "Dark psychology aur decision making mein confirmation bias ka role.",
+    "tags": ["confirmation bias hindi", "dark psychology hindi", "decision making"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Chhota reward tumhari habit ko quietly strong bana sakta hai.",
+    "script": "Chhota reward tumhari habit ko quietly strong bana sakta hai. Jab kisi action ke baad pleasant result milta hai, dimaag us action ko dobara karne ki possibility badha sakta hai. Isliye phone notifications check karna easy lagta hai, par habit ke liye bhi small progress ko notice karo. Reward ko goal se jodo, distraction se nahi. Chhota reward tumhari habit ko quietly strong bana sakta hai.",
+    "title": "Ek Chhota Reward Habit Kaise Badalta Hai?",
+    "description": "Human psychology aur habits ke peeche reward cycle ka simple explanation.",
+    "tags": ["habit psychology hindi", "success mindset hindi", "brain reward cycle"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Har baat ka jawab dena zaroori nahi hota.",
+    "script": "Har baat ka jawab dena zaroori nahi hota. Kabhi turant reaction dene se tum apni priority bhool jaate ho, jabki chhota pause situation ko samajhne ka waqt deta hai. Pehle facts dekho, phir words chuno, aur zarurat ho tabhi bolo. Khamoshi weakness nahi, sochne ki jagah ho sakti hai; strategy ka matlab har pal jeetna nahi, pal chunna hai. Har baat ka jawab dena zaroori nahi hota.",
+    "title": "Chanakya Niti: Kab Chup Rehna Chahiye?",
+    "description": "Chanakya niti aur success mindset se judi strategic patience ki baat.",
+    "tags": ["chanakya niti hindi", "strategic patience", "mindset tips hindi"],
+    "channelNiche": "psychology_hindi"
   }
 ]

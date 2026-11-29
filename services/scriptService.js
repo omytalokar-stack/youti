@@ -10,28 +10,20 @@ export function countSpokenWords(text) {
 
 export const TOPIC_CATEGORIES = [
   {
-    name: 'Space Mysteries',
-    subNiches: ['black hole boundaries', 'strange planetary rotations', 'moon and asteroid discoveries'],
+    name: 'Dark Psychology',
+    subNiches: ['cognitive biases', 'emotional influence', 'subtle manipulation patterns'],
   },
   {
     name: 'Human Psychology',
-    subNiches: ['memory reconstruction', 'attention and perception', 'sleep and decision-making'],
+    subNiches: ['attention and perception', 'memory and decision-making', 'social behavior'],
   },
   {
-    name: 'Bizarre Nature & Animals',
-    subNiches: ['unusual animal anatomy', 'extreme adaptations', 'unexpected animal behavior'],
+    name: 'Chanakya Niti',
+    subNiches: ['strategy and diplomacy', 'reading people', 'self-discipline and leadership'],
   },
   {
-    name: 'Unbelievable Science',
-    subNiches: ['counterintuitive physics', 'everyday chemistry', 'surprising Earth phenomena'],
-  },
-  {
-    name: 'Ancient History & Secrets',
-    subNiches: ['forgotten inventions', 'unexpected historical timelines', 'ancient engineering'],
-  },
-  {
-    name: 'Deep Ocean Facts',
-    subNiches: ['life without sunlight', 'deep-sea pressure', 'bioluminescent ecosystems'],
+    name: 'Success Mindset',
+    subNiches: ['focus and consistency', 'confidence and boundaries', 'habits behind progress'],
   },
 ];
 
@@ -105,6 +97,7 @@ export async function generateFallbackShort(channelMemory, random = Math.random)
   const eligibleScripts = fallbackScripts
     .map((fallback, index) => ({ fallback, index, script: makeLoopingScript(fallback.script ?? '') }))
     .filter(({ fallback, script }) =>
+      fallback?.channelNiche === 'psychology_hindi' &&
       countSpokenWords(script) >= 58 &&
       countSpokenWords(script) <= 67 &&
       typeof fallback?.hook === 'string' &&
@@ -122,5 +115,12 @@ export async function generateFallbackShort(channelMemory, random = Math.random)
 
   channelMemory.lastFallbackScriptIndex = selection;
   await channelMemory.save();
-  return { ...fallback, script, subtitleBeats: createSubtitleBeats(script) };
+  return {
+    hook: fallback.hook,
+    title: fallback.title,
+    description: fallback.description,
+    tags: fallback.tags,
+    script,
+    subtitleBeats: createSubtitleBeats(script),
+  };
 }

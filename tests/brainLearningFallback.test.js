@@ -58,3 +58,71 @@ test('channel learning still fails when providers fail and no saved diagnosis is
     /Analytics unavailable/,
   );
 });
+
+test('channel learning persists top video topics, hook patterns, and keywords from real metrics', async () => {
+  const memory = {
+    recentVideoMetrics: [],
+    experimentNotes: [],
+    winningTopics: [],
+    winningHookPatterns: [],
+    topKeywords: [],
+    saveCalls: 0,
+    async save() {
+      this.saveCalls += 1;
+    },
+  };
+  const recentVideoMetrics = [
+    { videoId: 'video-1', title: 'Analytics title one', views: 100, averageViewDuration: 8, averageViewPercentage: 20 },
+    { videoId: 'video-2', title: 'Analytics title two', views: 60, averageViewDuration: 20, averageViewPercentage: 90 },
+    { videoId: 'video-3', title: 'Analytics title three', views: 40, averageViewDuration: 16, averageViewPercentage: 60 },
+  ];
+  const diagnosis = {
+    diagnosis: 'The strongest retention is on psychology topics.',
+    hookAngle: 'Start with an unexpected question.',
+    visualMood: 'Dark amber spotlight.',
+    pacing: 'Reveal the insight early.',
+    experimentNote: 'Test one curiosity question.',
+  };
+
+  const result = await refreshChannelBrain(memory, 'channel-1', {
+    fetchMetrics: async () => recentVideoMetrics,
+    diagnose: async () => diagnosis,
+    fetchVideoContexts: async (channelId, videoIds) => {
+      assert.equal(channelId, 'channel-1');
+      assert.deepEqual(videoIds, ['video-2', 'video-1', 'video-3']);
+      return [
+        {
+          videoId: 'video-2',
+          title: 'Dark Psychology Ka Hidden Rule',
+          hookUsed: 'Kya aapne kabhi is mind trap par gaur kiya?',
+          tags: ['dark psychology hindi', 'mindset hindi'],
+        },
+        {
+          videoId: 'video-1',
+          title: 'Human Behavior Ka Signal',
+          hookUsed: 'Stop making this common mistake.',
+          tags: ['psychology facts hindi', 'dark psychology hindi'],
+        },
+        {
+          videoId: 'video-3',
+          title: 'Decision Making Ka Habit',
+          hookUsed: 'This counter-intuitive habit changes your choices.',
+          tags: ['decision making hindi', 'human behavior hindi'],
+        },
+      ];
+    },
+  });
+
+  assert.deepEqual(memory.winningTopics, [
+    'Dark Psychology Ka Hidden Rule',
+    'Human Behavior Ka Signal',
+    'Decision Making Ka Habit',
+  ]);
+  assert.ok(memory.winningHookPatterns[0].startsWith('Curiosity question:'));
+  assert.ok(memory.winningHookPatterns[1].startsWith('Contrarian warning:'));
+  assert.ok(memory.topKeywords.includes('dark psychology hindi'));
+  assert.deepEqual(result.learning.winningTopics, memory.winningTopics);
+  assert.deepEqual(result.learning.winningHookPatterns, memory.winningHookPatterns);
+  assert.deepEqual(result.learning.topKeywords, memory.topKeywords);
+  assert.equal(memory.saveCalls, 1);
+});

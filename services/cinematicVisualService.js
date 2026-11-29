@@ -11,9 +11,10 @@ import {
 
 const WIDTH = 720;
 const HEIGHT = 1280;
-export const CINEMATIC_FRAME_WIDTH = 792;
-export const CINEMATIC_FRAME_HEIGHT = 1408;
+export const CINEMATIC_FRAME_WIDTH = 768;
+export const CINEMATIC_FRAME_HEIGHT = 1366;
 export const CINEMATIC_FRAME_RATE = 8;
+const CINEMATIC_FRAME_JPEG_QUALITY = 40;
 const PLAN_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const SCENE_TYPES = [
   'hero_silhouette',
@@ -22,6 +23,9 @@ const SCENE_TYPES = [
   'timeline_reveal',
 ];
 const SCENE_TYPE_SET = new Set(SCENE_TYPES);
+const PROP_TYPES = ['brain', 'clock', 'crown', 'scale', 'stairs', 'shield', 'flame'];
+const PROP_TYPE_SET = new Set(PROP_TYPES);
+const SCENE_COUNT = 5;
 const PALETTES = [
   { base: '#08121d', mid: '#25415b', accent: '#e5ae69', cool: '#65c9c4' },
   { base: '#100b1b', mid: '#41243b', accent: '#e59467', cool: '#9b86dc' },
@@ -42,10 +46,11 @@ const SCENE_PLAN_RESPONSE_SCHEMA = {
         properties: {
           start: { type: Type.NUMBER },
           end: { type: Type.NUMBER },
-          visualBeat: { type: Type.STRING },
+          narrationSlice: { type: Type.STRING },
           sceneType: { type: Type.STRING, enum: SCENE_TYPES },
+          propType: { type: Type.STRING, enum: PROP_TYPES },
+          visualBadge: { type: Type.STRING },
           subject: { type: Type.STRING },
-          prop: { type: Type.STRING },
           leftLabel: { type: Type.STRING },
           rightLabel: { type: Type.STRING },
           steps: {
@@ -59,16 +64,17 @@ const SCENE_PLAN_RESPONSE_SCHEMA = {
         required: [
           'start',
           'end',
-          'visualBeat',
+          'narrationSlice',
           'sceneType',
+          'propType',
+          'visualBadge',
           'subject',
-          'prop',
           'leftLabel',
           'rightLabel',
           'steps',
           'prompt',
         ],
-        maxProperties: '10',
+        maxProperties: '11',
       },
     },
   },
@@ -95,57 +101,168 @@ function wordsFrom(value, limit = 4) {
     .slice(0, limit);
 }
 
-function createFallbackPlan(script, durationSeconds, mood) {
-  const sentenceChunks = script.match(/[^.!?।]+[.!?।]?/gu)?.map((part) => part.trim()).filter(Boolean) ?? [script];
-  const sceneTypes = [
-    'hero_silhouette',
-    'split_comparison',
-    'mind_spotlight',
-    'timeline_reveal',
-    'hero_silhouette',
-  ];
-  const props = ['temple arch', 'two contrasting paths', 'neural core', 'illuminated pillars', 'glowing horizon'];
-  const words = script.trim().split(/\s+/u);
-  return Array.from({ length: 5 }, (_, index) => {
-    const start = (durationSeconds * index) / 5;
-    const end = (durationSeconds * (index + 1)) / 5;
-    const excerpt = words.slice(
-      Math.floor((words.length * index) / 5),
-      Math.floor((words.length * (index + 1)) / 5),
-    ).join(' ');
-    const sentence = sentenceChunks[index % sentenceChunks.length];
-    return {
-      start,
+export function createNarrationSegments(script, durationSeconds, subtitleBeats = [], sceneCount = SCENE_COUNT) {
+  const words = String(script ?? '').trim().split(/\s+/u).filter(Boolean);
+  if (
+    !words.length ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds <= 0 ||
+    !Number.isInteger(sceneCount) ||
+    sceneCount < 1 ||
+    sceneCount > words.length
+  ) {
+    throw new Error('Narration scene segmentation requires valid script, duration, and scene count values.');
+  }
+
+  const subtitleWords = Array.isArray(subtitleBeats)
+    ? subtitleBeats.flatMap((beat) =>
+        typeof beat?.text === 'string' ? beat.text.trim().split(/\s+/u).filter(Boolean) : [],
+      )
+    : [];
+  const hasValidSubtitleTimings = Array.isArray(subtitleBeats) &&
+    subtitleBeats.length > 0 &&
+    subtitleBeats.every((beat) =>
+      Number.isFinite(beat?.start) &&
+      Number.isFinite(beat?.end) &&
+      beat.start >= 0 &&
+      beat.end > beat.start,
+    );
+  const hasMatchingSubtitleWords = hasValidSubtitleTimings &&
+    subtitleWords.join(' ') === words.join(' ');
+  const wordTimings = [];
+  let wordIndex = 0;
+  if (hasMatchingSubtitleWords) {
+    for (const beat of subtitleBeats) {
+      const beatWords = beat.text.trim().split(/\s+/u).filter(Boolean);
+      const beatDuration = beat.end - beat.start;
+      for (let index = 0; index < beatWords.length; index += 1) {
+        wordTimings[wordIndex] = {
+          start: beat.start + (beatDuration * index) / beatWords.length,
+          end: beat.start + (beatDuration * (index + 1)) / beatWords.length,
+        };
+        wordIndex += 1;
+      }
+    }
+  } else {
+    wordTimings.push(...words.map((_, index) => ({
+      start: (durationSeconds * index) / words.length,
+      end: (durationSeconds * (index + 1)) / words.length,
+    })));
+  }
+
+  let previousEnd = 0;
+  return Array.from({ length: sceneCount }, (_, index) => {
+    const wordStart = Math.floor((words.length * index) / sceneCount);
+    const wordEnd = Math.floor((words.length * (index + 1)) / sceneCount);
+    const end = index === sceneCount - 1
+      ? durationSeconds
+      : Math.max(previousEnd, wordTimings[wordEnd - 1]?.end ?? durationSeconds);
+    const segment = {
+      start: previousEnd,
       end,
-      visualBeat: `${sentence} ${excerpt}`.trim(),
-      sceneType: sceneTypes[index],
-      subject: excerpt.slice(0, 72) || 'A curious thinker',
-      prop: props[index],
+      narrationSlice: words.slice(wordStart, wordEnd).join(' '),
+    };
+    previousEnd = end;
+    return segment;
+  });
+}
+
+export function inferSceneType(narrationSlice) {
+  const text = narrationSlice.toLocaleLowerCase();
+  if (/\b(vs|versus|but|however|instead|rather than|compare|choice|choices)\b|lekin|jabki|magar|muqab|muqabla|तुलना|लेकिन|जबकि/u.test(text)) {
+    return 'split_comparison';
+  }
+  if (/\b(rule|step|first|second|third|numbered|list|steps)\b|pehla|pehli|dusra|doosra|teesra|niyam|kadam|नियम|कदम/u.test(text)) {
+    return 'timeline_reveal';
+  }
+  if (/\b(brain|psychology|memory|mind|behavior|behaviour|fear|emotion|decision|habit|attention)\b|dimaag|dimag|yaad|soch|manovigyan|aadat|डर|दिमाग|याद|सोच|मनोविज्ञान/u.test(text)) {
+    return 'mind_spotlight';
+  }
+  return 'hero_silhouette';
+}
+
+export function inferPropType(narrationSlice, sceneType = 'hero_silhouette') {
+  const text = narrationSlice.toLocaleLowerCase();
+  if (/\b(time|clock|hour|minute|second|deadline)\b|waqt|samay|ghadi|समय|घड़ी/u.test(text)) return 'clock';
+  if (/\b(king|crown|power|leader|authority|chanakya)\b|raja|raj|taqat|neta|chanakya|चाणक्य|राजा|शक्ति/u.test(text)) return 'crown';
+  if (/\b(step|steps|rule|stairs|progress|level)\b|kadam|niyam|charan|सीढ़ी|नियम|कदम/u.test(text)) return 'stairs';
+  if (/\b(protect|protection|defend|defense|boundary|safe|shield)\b|raksha|suraksha|hifazat|रक्षा|सुरक्षा/u.test(text)) return 'shield';
+  if (/\b(anger|courage|ambition|passion|motivation|drive)\b|gussa|himmat|junoon|आग|हिम्मत|जुनून/u.test(text)) return 'flame';
+  if (/\b(choice|choices|decision|balance|versus|compare|tradeoff)\b|chunav|faisla|tarazu|तुलना|फैसला/u.test(text)) return 'scale';
+  if (/\b(brain|psychology|memory|mind|behavior|behaviour|fear|emotion|attention)\b|dimaag|dimag|yaad|soch|manovigyan|दिमाग|याद|सोच/u.test(text)) return 'brain';
+  return {
+    hero_silhouette: 'crown',
+    split_comparison: 'scale',
+    mind_spotlight: 'brain',
+    timeline_reveal: 'stairs',
+  }[sceneType] ?? 'brain';
+}
+
+function createFallbackBadge(sceneType, index, narrationSlice) {
+  const text = narrationSlice.toLocaleLowerCase();
+  if (sceneType === 'split_comparison') return 'CHOICE VS HABIT';
+  if (sceneType === 'timeline_reveal') return `RULE #${index + 1}`;
+  if (/\b(time|clock|hour|minute)\b|waqt|samay|समय|घड़ी/u.test(text)) return 'TIME TRAP';
+  if (sceneType === 'mind_spotlight') return 'BRAIN TRAP';
+  if (/\b(power|leader|king)\b|taqat|chanakya|शक्ति|चाणक्य/u.test(text)) return 'POWER SHIFT';
+  return 'MINDSET SHIFT';
+}
+
+export function createFallbackPlan(script, durationSeconds, mood, subtitleBeats = []) {
+  return createNarrationSegments(script, durationSeconds, subtitleBeats).map((segment, index) => {
+    const sceneType = inferSceneType(segment.narrationSlice);
+    const propType = inferPropType(segment.narrationSlice, sceneType);
+    const words = wordsFrom(segment.narrationSlice, 8);
+    return {
+      ...segment,
+      visualBeat: segment.narrationSlice,
+      sceneType,
+      propType,
+      visualBadge: createFallbackBadge(sceneType, index, segment.narrationSlice),
+      subject: words.join(' ') || 'A focused thinker',
       leftLabel: 'USUAL',
       rightLabel: 'SMART',
-      steps: wordsFrom(excerpt, 4).length >= 3
-        ? wordsFrom(excerpt, 4)
+      steps: wordsFrom(segment.narrationSlice, 4).length >= 3
+        ? wordsFrom(segment.narrationSlice, 4)
         : ['NOTICE', 'CONNECT', 'REVEAL'],
-      prompt: `${sentence}. ${mood}. Layered cinematic 2D vector storyboard with purposeful motion.`,
+      prompt: `${segment.narrationSlice}. ${mood}. Layered cinematic 2D vector storyboard with a clean ${propType} prop and purposeful motion.`,
     };
   });
 }
 
-function normalizeScenePlan(candidate, durationSeconds) {
-  if (!Array.isArray(candidate) || candidate.length < 4 || candidate.length > 5) return null;
+export function normalizeScenePlan(candidate, durationSeconds, narrationSegments = []) {
+  if (!Array.isArray(candidate) || candidate.length !== narrationSegments.length || candidate.length < 4 || candidate.length > 5) return null;
   const scenes = [];
   let previousEnd = 0;
   for (const [index, scene] of candidate.entries()) {
+    const expectedSegment = narrationSegments[index];
+    const narrationSlice = typeof scene?.narrationSlice === 'string'
+      ? scene.narrationSlice.trim()
+      : '';
+    const expectedSceneType = expectedSegment
+      ? inferSceneType(expectedSegment.narrationSlice)
+      : null;
+    const expectedPropType = expectedSegment
+      ? inferPropType(expectedSegment.narrationSlice, expectedSceneType)
+      : null;
+    const badgeWordCount = wordsFrom(scene?.visualBadge, 4).length;
     if (
       !scene ||
+      !expectedSegment ||
       typeof scene.start !== 'number' ||
       typeof scene.end !== 'number' ||
       typeof scene.prompt !== 'string' ||
-      typeof scene.visualBeat !== 'string' ||
       !SCENE_TYPE_SET.has(scene.sceneType) ||
+      !PROP_TYPE_SET.has(scene.propType) ||
+      narrationSlice !== expectedSegment.narrationSlice ||
+      (expectedSceneType && scene.sceneType !== expectedSceneType) ||
+      (expectedPropType && scene.propType !== expectedPropType) ||
+      badgeWordCount < 2 ||
+      badgeWordCount > 3 ||
       scene.prompt.trim().length < 20 ||
-      !scene.visualBeat.trim() ||
       Math.abs(scene.start - previousEnd) > 0.15 ||
+      Math.abs(scene.start - expectedSegment.start) > 0.15 ||
+      Math.abs(scene.end - expectedSegment.end) > 0.15 ||
       (index === candidate.length - 1 && Math.abs(scene.end - durationSeconds) > 0.15) ||
       scene.end <= scene.start ||
       scene.end > durationSeconds + 0.15
@@ -156,14 +273,16 @@ function normalizeScenePlan(candidate, durationSeconds) {
       ? scene.steps.filter((step) => typeof step === 'string' && step.trim()).slice(0, 4)
       : [];
     scenes.push({
-      start: previousEnd,
-      end: index === candidate.length - 1 ? durationSeconds : scene.end,
-      visualBeat: scene.visualBeat.trim(),
+      start: expectedSegment.start,
+      end: expectedSegment.end,
+      narrationSlice,
+      visualBeat: narrationSlice,
       sceneType: scene.sceneType,
+      propType: scene.propType,
+      visualBadge: safeLabel(scene.visualBadge, 'MINDSET SHIFT', 28),
       subject: typeof scene.subject === 'string' && scene.subject.trim()
         ? scene.subject.trim()
-        : scene.visualBeat.trim(),
-      prop: typeof scene.prop === 'string' ? scene.prop.trim() : '',
+        : narrationSlice,
       leftLabel: typeof scene.leftLabel === 'string' ? scene.leftLabel.trim() : '',
       rightLabel: typeof scene.rightLabel === 'string' ? scene.rightLabel.trim() : '',
       steps,
@@ -180,14 +299,17 @@ export async function planCinematicScenes({
   script,
   durationSeconds,
   visualMood = 'dark, atmospheric and suspenseful',
+  subtitleBeats = [],
 }) {
+  const narrationSegments = createNarrationSegments(script, durationSeconds, subtitleBeats);
   const prompt = [
-    'Break this exact voiceover into 4 or 5 cohesive vertical 2D vector storyboard beats.',
-    `The full video lasts exactly ${durationSeconds.toFixed(2)} seconds. Use contiguous timestamps starting at 0 and ending at ${durationSeconds.toFixed(2)}.`,
-    'Return only JSON with this shape: {"scenes":[{"start":0,"end":4,"visualBeat":"...","sceneType":"hero_silhouette","subject":"...","prop":"...","leftLabel":"...","rightLabel":"...","steps":["...","...","..."],"prompt":"..."}]}.',
+    'Create one cohesive vertical 2D vector storyboard scene for each supplied narration segment. Preserve each narrationSlice exactly, character-for-character; do not rewrite, paraphrase, omit, or move any spoken words.',
+    `The full video lasts exactly ${durationSeconds.toFixed(2)} seconds. Preserve the supplied contiguous scene timestamps exactly.`,
+    'Return only JSON with this shape: {"scenes":[{"start":0,"end":4,"narrationSlice":"exact supplied phrase","sceneType":"mind_spotlight","propType":"brain","visualBadge":"BRAIN TRAP","subject":"...","leftLabel":"...","rightLabel":"...","steps":["...","...","..."],"prompt":"..."}]}.',
+    `Exact narration segments and timestamps: ${JSON.stringify(narrationSegments)}`,
     `Visual mood direction: ${visualMood}.`,
     `Voiceover script: ${script}`,
-    'Choose sceneType only from hero_silhouette, split_comparison, mind_spotlight, timeline_reveal. Use a scene type that clarifies that beat, rotate types when natural, and keep the same palette and visual world. Supply concise subject and prop descriptions, contrasting short labels for split_comparison, and 3-4 short progressive labels for steps. Describe clear layered shapes and purposeful motion in prompt; do not request photoreal images or text embedded in a generated image.',
+    'Choose sceneType from hero_silhouette, split_comparison, mind_spotlight, timeline_reveal specifically for the supplied sentence meaning: use split_comparison for contrasting choices or behaviors, timeline_reveal for numbered rules or steps, mind_spotlight for psychology/brain facts, and hero_silhouette for power or mindset stories. Choose propType from brain, clock, crown, scale, stairs, shield, flame to match the metaphor. visualBadge must be a high-contrast 2-3 word English/Hinglish callout reflecting that exact narrationSlice. Keep one coherent dark cinematic palette; supply concise subject, contrasting labels, 3-4 step labels, and purposeful 2D vector motion. Never add, rewrite, or paraphrase narration.',
   ].join('\n\n');
 
   try {
@@ -210,13 +332,13 @@ export async function planCinematicScenes({
       },
     });
     const parsed = parseJsonResponse(response, 'scene plan');
-    const scenes = normalizeScenePlan(parsed.scenes, durationSeconds);
+    const scenes = normalizeScenePlan(parsed.scenes, durationSeconds, narrationSegments);
     if (scenes) return scenes;
     console.warn('[visuals] Gemini returned an invalid scene plan; using structured local scene beats.');
   } catch (error) {
     console.warn(`[visuals] Gemini scene planning failed; using structured local scene beats: ${error.message}`);
   }
-  return createFallbackPlan(script, durationSeconds, visualMood);
+  return createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats);
 }
 
 function safeLabel(value, fallback, maxLength = 28) {
@@ -384,6 +506,7 @@ function drawHeroSilhouette(context, scene, timeSeconds, palette) {
   context.stroke();
   context.restore();
 
+  drawStoryboardProp(context, scene.propType, width * 0.77, height * 0.63, timeSeconds, palette, 0.38);
   context.fillStyle = `${palette.accent}dd`;
   context.font = '700 24px Arial';
   context.textAlign = 'center';
@@ -446,13 +569,14 @@ function drawSplitComparison(context, scene, timeSeconds, palette) {
   context.fillStyle = palette.accent;
   context.fillText('VS', midpoint, height * 0.49);
   context.restore();
+  drawStoryboardProp(context, scene.propType, midpoint, height * 0.72, timeSeconds, palette, 0.34);
 }
 
-function drawBrain(context, centerX, centerY, timeSeconds, palette) {
-  const scale = 1 + Math.sin(timeSeconds * 2) * 0.025;
+function drawBrain(context, centerX, centerY, timeSeconds, palette, propScale = 1) {
+  const pulseScale = 1 + Math.sin(timeSeconds * 2) * 0.025;
   context.save();
   context.translate(centerX, centerY);
-  context.scale(scale, scale);
+  context.scale(propScale * pulseScale, propScale * pulseScale);
   context.shadowColor = palette.accent;
   context.shadowBlur = 28;
   context.fillStyle = '#12202c';
@@ -480,16 +604,18 @@ function drawBrain(context, centerX, centerY, timeSeconds, palette) {
   context.restore();
 }
 
-function drawClock(context, centerX, centerY, timeSeconds, palette) {
-  const radius = 118 + Math.sin(timeSeconds * 1.8) * 5;
+function drawClock(context, centerX, centerY, timeSeconds, palette, propScale = 1) {
   context.save();
+  context.translate(centerX, centerY);
+  context.scale(propScale, propScale);
+  const radius = 118 + Math.sin(timeSeconds * 1.8) * 5;
   context.shadowColor = palette.accent;
   context.shadowBlur = 26;
   context.fillStyle = '#131b24';
   context.strokeStyle = palette.accent;
   context.lineWidth = 12;
   context.beginPath();
-  context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+  context.arc(0, 0, radius, 0, Math.PI * 2);
   context.fill();
   context.stroke();
   context.shadowBlur = 0;
@@ -498,25 +624,26 @@ function drawClock(context, centerX, centerY, timeSeconds, palette) {
   for (let tick = 0; tick < 12; tick += 1) {
     const angle = (tick / 12) * Math.PI * 2;
     context.beginPath();
-    context.moveTo(centerX + Math.cos(angle) * (radius - 19), centerY + Math.sin(angle) * (radius - 19));
-    context.lineTo(centerX + Math.cos(angle) * (radius - 7), centerY + Math.sin(angle) * (radius - 7));
+    context.moveTo(Math.cos(angle) * (radius - 19), Math.sin(angle) * (radius - 19));
+    context.lineTo(Math.cos(angle) * (radius - 7), Math.sin(angle) * (radius - 7));
     context.stroke();
   }
   const handAngle = timeSeconds * 0.8;
   context.lineWidth = 8;
   context.beginPath();
-  context.moveTo(centerX, centerY);
-  context.lineTo(centerX + Math.cos(handAngle) * 68, centerY + Math.sin(handAngle) * 68);
-  context.moveTo(centerX, centerY);
-  context.lineTo(centerX + Math.cos(handAngle * 0.22 - 1) * 44, centerY + Math.sin(handAngle * 0.22 - 1) * 44);
+  context.moveTo(0, 0);
+  context.lineTo(Math.cos(handAngle) * 68, Math.sin(handAngle) * 68);
+  context.moveTo(0, 0);
+  context.lineTo(Math.cos(handAngle * 0.22 - 1) * 44, Math.sin(handAngle * 0.22 - 1) * 44);
   context.stroke();
   context.restore();
 }
 
-function drawBalance(context, centerX, centerY, timeSeconds, palette) {
+function drawBalance(context, centerX, centerY, timeSeconds, palette, propScale = 1) {
   const sway = Math.sin(timeSeconds * 1.2) * 0.08;
   context.save();
   context.translate(centerX, centerY);
+  context.scale(propScale, propScale);
   context.rotate(sway);
   context.strokeStyle = palette.accent;
   context.fillStyle = '#111923';
@@ -550,6 +677,131 @@ function drawBalance(context, centerX, centerY, timeSeconds, palette) {
   context.restore();
 }
 
+function drawCrown(context, centerX, centerY, timeSeconds, palette, propScale) {
+  context.save();
+  context.translate(centerX, centerY + Math.sin(timeSeconds * 1.5) * 4);
+  context.scale(propScale, propScale);
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 24;
+  context.fillStyle = '#17212b';
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 10;
+  context.beginPath();
+  context.moveTo(-145, -45);
+  context.lineTo(-110, 75);
+  context.lineTo(110, 75);
+  context.lineTo(145, -45);
+  context.lineTo(65, 5);
+  context.lineTo(0, -110);
+  context.lineTo(-65, 5);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.fillStyle = palette.accent;
+  context.fillRect(-116, 87, 232, 24);
+  context.restore();
+}
+
+function drawStairs(context, centerX, centerY, timeSeconds, palette, propScale) {
+  context.save();
+  context.translate(centerX, centerY + Math.sin(timeSeconds * 1.3) * 3);
+  context.scale(propScale, propScale);
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 22;
+  context.fillStyle = '#17212b';
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 8;
+  context.beginPath();
+  context.moveTo(-150, 100);
+  context.lineTo(-150, 35);
+  context.lineTo(-75, 35);
+  context.lineTo(-75, -30);
+  context.lineTo(0, -30);
+  context.lineTo(0, -95);
+  context.lineTo(75, -95);
+  context.lineTo(75, -160);
+  context.lineTo(150, -160);
+  context.lineTo(150, 100);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.restore();
+}
+
+function drawShield(context, centerX, centerY, timeSeconds, palette, propScale) {
+  context.save();
+  context.translate(centerX, centerY);
+  context.scale(propScale, propScale);
+  context.shadowColor = palette.cool;
+  context.shadowBlur = 24 + Math.sin(timeSeconds * 2) * 3;
+  context.fillStyle = '#14232a';
+  context.strokeStyle = palette.cool;
+  context.lineWidth = 10;
+  context.beginPath();
+  context.moveTo(0, -155);
+  context.lineTo(125, -105);
+  context.lineTo(108, 25);
+  context.quadraticCurveTo(85, 105, 0, 155);
+  context.quadraticCurveTo(-85, 105, -108, 25);
+  context.lineTo(-125, -105);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.shadowBlur = 0;
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 8;
+  context.beginPath();
+  context.moveTo(-55, -4);
+  context.lineTo(-12, 42);
+  context.lineTo(65, -50);
+  context.stroke();
+  context.restore();
+}
+
+function drawFlame(context, centerX, centerY, timeSeconds, palette, propScale) {
+  const flicker = 1 + Math.sin(timeSeconds * 4) * 0.035;
+  context.save();
+  context.translate(centerX, centerY);
+  context.scale(propScale * flicker, propScale * flicker);
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 28;
+  context.fillStyle = palette.accent;
+  context.beginPath();
+  context.moveTo(0, -175);
+  context.bezierCurveTo(120, -60, 105, 25, 40, 130);
+  context.bezierCurveTo(15, 170, -80, 145, -105, 70);
+  context.bezierCurveTo(-145, -5, -42, -50, -30, -135);
+  context.bezierCurveTo(-5, -95, 4, -66, 0, -175);
+  context.closePath();
+  context.fill();
+  context.shadowBlur = 0;
+  context.fillStyle = '#fff0bd';
+  context.beginPath();
+  context.moveTo(0, -65);
+  context.bezierCurveTo(50, 0, 42, 48, 0, 105);
+  context.bezierCurveTo(-45, 50, -18, 5, 0, -65);
+  context.fill();
+  context.restore();
+}
+
+function drawStoryboardProp(context, propType, x, y, timeSeconds, palette, scale = 1) {
+  if (propType === 'brain') {
+    drawBrain(context, x, y, timeSeconds, palette, scale);
+  } else if (propType === 'clock') {
+    drawClock(context, x, y, timeSeconds, palette, scale);
+  } else if (propType === 'scale') {
+    drawBalance(context, x, y, timeSeconds, palette, scale);
+  } else if (propType === 'crown') {
+    drawCrown(context, x, y, timeSeconds, palette, scale);
+  } else if (propType === 'stairs') {
+    drawStairs(context, x, y, timeSeconds, palette, scale);
+  } else if (propType === 'shield') {
+    drawShield(context, x, y, timeSeconds, palette, scale);
+  } else if (propType === 'flame') {
+    drawFlame(context, x, y, timeSeconds, palette, scale);
+  }
+}
+
 function drawNeuralNodes(context, centerX, centerY, timeSeconds, palette) {
   const nodes = 9;
   context.save();
@@ -575,7 +827,6 @@ function drawNeuralNodes(context, centerX, centerY, timeSeconds, palette) {
 function drawMindSpotlight(context, scene, timeSeconds, palette) {
   const centerX = CINEMATIC_FRAME_WIDTH / 2;
   const centerY = CINEMATIC_FRAME_HEIGHT * 0.49;
-  const prop = safeLabel(scene.prop, 'neural core', 40).toLocaleLowerCase();
   const rays = 20;
   context.save();
   context.translate(centerX, centerY);
@@ -591,14 +842,8 @@ function drawMindSpotlight(context, scene, timeSeconds, palette) {
   }
   context.restore();
 
-  if (/clock|time|watch|ghadi|ghari/.test(prop)) {
-    drawClock(context, centerX, centerY, timeSeconds, palette);
-  } else if (/scale|balance|weigh|tarazu/.test(prop)) {
-    drawBalance(context, centerX, centerY, timeSeconds, palette);
-  } else {
-    drawNeuralNodes(context, centerX, centerY, timeSeconds, palette);
-    drawBrain(context, centerX, centerY, timeSeconds, palette);
-  }
+  if (scene.propType === 'brain') drawNeuralNodes(context, centerX, centerY, timeSeconds, palette);
+  drawStoryboardProp(context, scene.propType, centerX, centerY, timeSeconds, palette);
 
   context.fillStyle = '#fff1d2';
   context.textAlign = 'center';
@@ -654,6 +899,40 @@ function drawTimelineReveal(context, scene, timeSeconds, durationSeconds, palett
     context.fillText(safeLabel(labels[index], `STEP ${index + 1}`, 22).toLocaleUpperCase(), width * 0.29, y + cardHeight / 2 + 10);
   }
   context.restore();
+  drawStoryboardProp(
+    context,
+    scene.propType,
+    width * 0.78,
+    height * 0.2,
+    timeSeconds,
+    palette,
+    0.3,
+  );
+}
+
+function drawVisualBadge(context, badge, palette) {
+  const text = safeLabel(badge, 'MINDSET SHIFT', 28).toLocaleUpperCase();
+  context.save();
+  context.font = '700 28px Arial';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  const pillWidth = Math.min(620, Math.max(230, context.measureText(text).width + 76));
+  const pillHeight = 62;
+  const x = (CINEMATIC_FRAME_WIDTH - pillWidth) / 2;
+  const y = CINEMATIC_FRAME_HEIGHT * 0.105;
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 20;
+  context.fillStyle = '#090d14e8';
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 3;
+  context.beginPath();
+  context.roundRect(x, y, pillWidth, pillHeight, 27);
+  context.fill();
+  context.stroke();
+  context.shadowBlur = 0;
+  context.fillStyle = '#fff4d6';
+  context.fillText(text, CINEMATIC_FRAME_WIDTH / 2, y + pillHeight / 2);
+  context.restore();
 }
 
 export function renderVectorSceneFrame(scene, sceneIndex, timeSeconds, durationSeconds) {
@@ -681,9 +960,10 @@ export function renderVectorSceneFrame(scene, sceneIndex, timeSeconds, durationS
     drawTimelineReveal(context, scene, timeSeconds, durationSeconds, palette);
   }
 
+  drawVisualBadge(context, scene.visualBadge, palette);
   drawDust(context, sceneIndex, timeSeconds, palette);
   drawVignette(context);
-  return canvas.toBuffer('image/jpeg', 82);
+  return canvas.toBuffer('image/jpeg', CINEMATIC_FRAME_JPEG_QUALITY);
 }
 
 export async function createVectorSceneFrames({
@@ -784,7 +1064,12 @@ export async function createCinematicVisuals({
   workDirectory,
 }) {
   await mkdir(workDirectory, { recursive: true });
-  const storyScenes = await planCinematicScenes({ script, durationSeconds, visualMood });
+  const storyScenes = await planCinematicScenes({
+    script,
+    durationSeconds,
+    visualMood,
+    subtitleBeats,
+  });
   const scenes = [];
   for (const [sceneIndex, scene] of storyScenes.entries()) {
     const rendered = await createVectorSceneFrames({
@@ -806,4 +1091,4 @@ export async function createCinematicVisuals({
   };
 }
 
-export { createFallbackPlan, normalizeScenePlan, splitCaptionBeats };
+export { splitCaptionBeats };

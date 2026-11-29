@@ -3,40 +3,47 @@ import { stat } from 'node:fs/promises';
 import { google } from 'googleapis';
 import YouTubeCredential from '../models/YouTubeCredential.js';
 import { getAuthorizedYouTubeClient } from './youtubeService.js';
+import {
+  CHANNEL_SEO_HASHTAGS,
+  normalizeSeoTags,
+  normalizeShortsTitle,
+} from './seoMetadata.js';
 
 const UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
-const SHORTS_TITLE_SUFFIX = '#Shorts';
-const DESCRIPTION_HASHTAGS = ['#Shorts', '#DimaagKiBatti', '#BrainFacts', '#PsychologyFacts'];
+const DESCRIPTION_HASHTAGS = CHANNEL_SEO_HASHTAGS;
 
 function appendShortsTitle(title) {
-  const trimmedTitle = title.trim();
-  const shortsMatch = trimmedTitle.match(/#shorts\b/i);
-  if (shortsMatch && Array.from(trimmedTitle).length <= 100) {
-    return trimmedTitle;
-  }
-
-  const baseTitle = shortsMatch
-    ? trimmedTitle.replace(/#shorts\b/gi, '').replace(/\s+/g, ' ').trim()
-    : trimmedTitle;
-  const titleCharacters = Array.from(baseTitle);
-  const suffix = ` ${SHORTS_TITLE_SUFFIX}`;
-  const maxTitleCharacters = 100 - Array.from(suffix).length;
-  return `${titleCharacters.slice(0, maxTitleCharacters).join('').trimEnd()}${suffix}`;
+  return normalizeShortsTitle(title);
 }
 
 function appendDescriptionHashtags(description) {
-  const missingHashtags = DESCRIPTION_HASHTAGS.filter((hashtag) =>
-    !new RegExp(`(^|\\s)${hashtag.replace('#', '\\#')}(?=\\s|$)`, 'i').test(description),
-  );
-  if (missingHashtags.length === 0) {
-    return description.trim();
-  }
-
-  const hashtags = missingHashtags.join(' ');
-  const separator = description.trim() ? '\n\n' : '';
+  const body = description
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/#[\p{L}\p{N}_]+/gu, ' ').replace(/\s+/gu, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+  const hashtags = DESCRIPTION_HASHTAGS.join(' ');
+  const separator = body ? '\n' : '';
   const availableLength = 5000 - separator.length - hashtags.length;
-  const body = description.trim().slice(0, availableLength).trimEnd();
-  return `${body}${body ? separator : ''}${hashtags}`;
+  const clippedBody = body.slice(0, availableLength).trimEnd();
+  return `${clippedBody}${clippedBody ? separator : ''}${hashtags}`;
+}
+
+export function prepareYouTubeSnippet({ title, description, tags }) {
+  if (!title?.trim()) {
+    throw new Error('YouTube video title must contain searchable text.');
+  }
+  if (typeof description !== 'string' || !description.trim() || description.length > 5000) {
+    throw new Error('YouTube video description must contain text and not exceed 5,000 characters.');
+  }
+  if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
+    throw new Error('YouTube video tags must be an array of strings.');
+  }
+  return {
+    title: appendShortsTitle(title),
+    description: appendDescriptionHashtags(description),
+    tags: normalizeSeoTags(tags),
+  };
 }
 
 export async function uploadVideoToYouTube(
@@ -56,7 +63,7 @@ export async function uploadVideoToYouTube(
     throw error;
   }
   if (!title?.trim()) {
-    throw new Error('YouTube video title must contain 1-100 characters.');
+    throw new Error('YouTube SEO title must contain searchable text.');
   }
   if (typeof description !== 'string' || description.length > 5000) {
     throw new Error('YouTube video description must not exceed 5,000 characters.');
@@ -64,19 +71,10 @@ export async function uploadVideoToYouTube(
   if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
     throw new Error('YouTube video tags must be an array of strings.');
   }
-  const uploadTitle = appendShortsTitle(title);
-  const uploadDescription = appendDescriptionHashtags(description);
-  if (!uploadTitle || Array.from(uploadTitle).length > 100) {
-    throw new Error('YouTube video title must contain 1-100 characters.');
-  }
-  const uploadTags = [];
-  let tagCharacters = 0;
-  for (const tag of tags.map((value) => value.trim()).filter(Boolean)) {
-    if (uploadTags.length === 30 || tagCharacters + tag.length > 500) {
-      break;
-    }
-    uploadTags.push(tag);
-    tagCharacters += tag.length;
+  const snippet = prepareYouTubeSnippet({ title, description, tags });
+  const { title: uploadTitle, description: uploadDescription, tags: uploadTags } = snippet;
+  if (!uploadTitle || Array.from(uploadTitle).length >= 55) {
+    throw new Error('YouTube SEO title must be under 55 characters.');
   }
 
   const videoFile = await stat(filePath).catch((cause) => {

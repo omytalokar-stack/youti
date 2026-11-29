@@ -11,10 +11,15 @@ import {
 
 test('topic directions select a category and a sub-niche', () => {
   assert.deepEqual(selectTopicDirection(() => 0), {
-    category: 'Space Mysteries',
-    subNiche: 'black hole boundaries',
+    category: 'Dark Psychology',
+    subNiche: 'cognitive biases',
   });
-  assert.equal(TOPIC_CATEGORIES.length, 6);
+  assert.deepEqual(TOPIC_CATEGORIES.map(({ name }) => name), [
+    'Dark Psychology',
+    'Human Psychology',
+    'Chanakya Niti',
+    'Success Mindset',
+  ]);
 });
 
 test('recent video history includes titles, topics, and tags for prompt context', () => {
@@ -36,6 +41,9 @@ test('fallback scripts come from a diverse pool and do not repeat consecutively'
 
   assert.notEqual(memory.lastFallbackScriptIndex, firstIndex);
   assert.notEqual(second.title, first.title);
+  assert.ok([first, second].every(({ title }) =>
+    /psychology|khamoshi|chanakya|habit|bias/iu.test(title),
+  ));
   assert.equal(first.subtitleBeats.map(({ text }) => text).join(' '), first.script);
   assert.ok(countSpokenWords(first.script) >= 58 && countSpokenWords(first.script) <= 67);
   assert.equal(first.subtitleBeats.at(-1).end, 18 + ((countSpokenWords(first.script) - 50) / 20) * 6);

@@ -92,7 +92,7 @@ test('stock video scenes normalize before the moving crop and preserve the first
     'hook.txt',
   ).join(';');
 
-  assert.match(filter, /scale=792:1408:force_original_aspect_ratio=increase,crop=792:1408,fps=24,crop=720:1280/);
+  assert.match(filter, /scale=768:1366:force_original_aspect_ratio=increase,crop=768:1366,fps=24,crop=720:1280/);
   assert.match(filter, /\[base\]\[1:v\]overlay/);
   assert.match(filter, /ass=filename='.*captions\.ass'/);
   assert.match(filter, /drawtext=.*hook\.txt/);
