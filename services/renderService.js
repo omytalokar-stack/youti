@@ -25,6 +25,20 @@ const VIDEO_HEIGHT = 1280;
 const VIDEO_FPS = 24;
 const executeFile = promisify(execFile);
 
+export function normalizeVoiceoverDuration(durationSeconds) {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    throw new Error('Voiceover duration must be a positive finite number.');
+  }
+  const targetDurationSeconds = Math.min(
+    MAX_DURATION_SECONDS,
+    Math.max(MIN_DURATION_SECONDS, durationSeconds),
+  );
+  return {
+    durationSeconds: targetDurationSeconds,
+    tempo: durationSeconds / targetDurationSeconds,
+  };
+}
+
 if (process.env.FFMPEG_PATH) {
   ffmpeg.setFfmpegPath(process.env.FFMPEG_PATH);
 }
@@ -234,10 +248,12 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
   }
 
   await assertFfmpegAvailable();
-  const voiceDurationSeconds = await probeDuration(voiceoverPath);
-  if (voiceDurationSeconds < MIN_DURATION_SECONDS || voiceDurationSeconds > MAX_DURATION_SECONDS) {
-    throw new Error(
-      `Voiceover is ${voiceDurationSeconds.toFixed(1)} seconds long; Shorts must be between ${MIN_DURATION_SECONDS} and ${MAX_DURATION_SECONDS} seconds.`,
+  const sourceVoiceDurationSeconds = await probeDuration(voiceoverPath);
+  const voiceoverTiming = normalizeVoiceoverDuration(sourceVoiceDurationSeconds);
+  const voiceDurationSeconds = voiceoverTiming.durationSeconds;
+  if (Math.abs(voiceoverTiming.tempo - 1) > 0.001) {
+    console.warn(
+      `[render] Adjusting voiceover tempo from ${sourceVoiceDurationSeconds.toFixed(1)}s to ${voiceDurationSeconds.toFixed(1)}s to fit Shorts duration limits.`,
     );
   }
   const fittedSubtitleBeats = fitSubtitleBeatsToDuration(subtitleBeats, voiceDurationSeconds);
@@ -345,8 +361,11 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
     };
     const voiceoverInputIndex = captionInputIndex + 1;
     const musicInputIndex = voiceoverInputIndex + 1;
+    const tempoFilter = Math.abs(voiceoverTiming.tempo - 1) > 0.001
+      ? `,atempo=${voiceoverTiming.tempo.toFixed(6)}`
+      : '';
     const audioFilters = [
-      `[${voiceoverInputIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=1[voice]`,
+      `[${voiceoverInputIndex}:a]aresample=44100,aformat=channel_layouts=mono${tempoFilter},volume=1[voice]`,
       `[${musicInputIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=0.12[bgm]`,
     ];
     if (soundEffect) {
