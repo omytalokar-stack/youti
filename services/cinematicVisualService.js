@@ -15,7 +15,7 @@ export const CINEMATIC_FRAME_WIDTH = 768;
 export const CINEMATIC_FRAME_HEIGHT = 1366;
 export const CINEMATIC_FRAME_RATE = 8;
 const CINEMATIC_FRAME_JPEG_QUALITY = 40;
-const PLAN_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const PLAN_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 const SCENE_TYPES = [
   'hero_silhouette',
   'split_comparison',
@@ -39,8 +39,8 @@ const SCENE_PLAN_RESPONSE_SCHEMA = {
   properties: {
     scenes: {
       type: Type.ARRAY,
-      minItems: '4',
-      maxItems: '5',
+      minItems: 4,
+      maxItems: 5,
       items: {
         type: Type.OBJECT,
         properties: {
@@ -55,8 +55,8 @@ const SCENE_PLAN_RESPONSE_SCHEMA = {
           rightLabel: { type: Type.STRING },
           steps: {
             type: Type.ARRAY,
-            minItems: '3',
-            maxItems: '4',
+            minItems: 3,
+            maxItems: 4,
             items: { type: Type.STRING },
           },
           prompt: { type: Type.STRING },
@@ -74,12 +74,12 @@ const SCENE_PLAN_RESPONSE_SCHEMA = {
           'steps',
           'prompt',
         ],
-        maxProperties: '11',
+        maxProperties: 11,
       },
     },
   },
   required: ['scenes'],
-  maxProperties: '1',
+  maxProperties: 1,
 };
 
 function parseJsonResponse(response, label) {

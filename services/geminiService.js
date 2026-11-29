@@ -12,7 +12,7 @@ import {
 } from './scriptService.js';
 import { normalizeSeoMetadata } from './seoMetadata.js';
 
-const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const SCRIPT_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 const CHAT_MODELS = SCRIPT_MODELS;
 const SCRIPT_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -24,13 +24,13 @@ const SCRIPT_RESPONSE_SCHEMA = {
     tags: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
-      minItems: '12',
-      maxItems: '15',
+      minItems: 12,
+      maxItems: 15,
     },
     subtitleBeats: {
       type: Type.ARRAY,
-      minItems: '1',
-      maxItems: '30',
+      minItems: 1,
+      maxItems: 30,
       items: {
         type: Type.OBJECT,
         properties: {
@@ -40,12 +40,12 @@ const SCRIPT_RESPONSE_SCHEMA = {
           highlightedWord: { type: Type.STRING },
         },
         required: ['start', 'end', 'text', 'highlightedWord'],
-        maxProperties: '4',
+        maxProperties: 4,
       },
     },
   },
   required: ['hook', 'script', 'title', 'description', 'tags', 'subtitleBeats'],
-  maxProperties: '6',
+  maxProperties: 6,
 };
 const DIAGNOSIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -57,7 +57,7 @@ const DIAGNOSIS_RESPONSE_SCHEMA = {
     experimentNote: { type: Type.STRING },
   },
   required: ['diagnosis', 'hookAngle', 'visualMood', 'pacing', 'experimentNote'],
-  maxProperties: '5',
+  maxProperties: 5,
 };
 
 const META_INSTRUCTION_LINE = /^\s*(?:(?:system|voiceover|narration|script|tts)\s+)?(?:instructions?\s*:|(?:do not|don't)\s+(?:translate|add|omit|read|repeat|say|include)\b|read\s+(?:this|the following)\b|say\s+exactly\b|return\s+only\b)/i;
