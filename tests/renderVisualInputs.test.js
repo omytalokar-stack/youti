@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildVisualInputLayout } from '../services/renderService.js';
+import { buildSceneVideoFilter, buildVisualInputLayout } from '../services/renderService.js';
 
 test('buildVisualInputLayout assigns extra FFmpeg inputs only to video-polish overlays', () => {
   const layout = buildVisualInputLayout([
@@ -22,4 +22,19 @@ test('buildVisualInputLayout places captions directly after scene inputs when no
 
   assert.deepEqual([...layout.overlayInputIndices], []);
   assert.equal(layout.captionInputIndex, 2);
+});
+
+test('still scenes use a moving crop instead of per-frame zoom scaling', () => {
+  const filter = buildSceneVideoFilter({ mediaType: 'image' }, 2, '4.500');
+
+  assert.match(filter, /^\[2:v\]crop=720:1280:/);
+  assert.match(filter, /,setsar=1,trim=duration=4\.500/);
+  assert.doesNotMatch(filter, /scale=|zoompan/);
+});
+
+test('video fallback scenes are normalized before the same moving crop', () => {
+  const filter = buildSceneVideoFilter({ mediaType: 'video' }, 1, '5.000');
+
+  assert.match(filter, /scale=792:1408:force_original_aspect_ratio=increase,crop=792:1408,fps=24,crop=720:1280:/);
+  assert.match(filter, /,setsar=1,trim=duration=5\.000/);
 });

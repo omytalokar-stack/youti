@@ -7,6 +7,8 @@ import { runGeminiWithFallback } from './geminiApiKeys.js';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
+export const CINEMATIC_FRAME_WIDTH = 792;
+export const CINEMATIC_FRAME_HEIGHT = 1408;
 const PLAN_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
 const IMAGE_MODEL = 'gemini-2.5-flash-image';
 const IMAGE_PROMPT_SUFFIX = 'Vertical 9:16 composition, photorealistic cinematic art direction, dark moody lighting, rich atmospheric depth, natural film grain, tactile realistic detail, subject framed safely for a mobile screen, no text, no letters, no logos, no watermark.';
@@ -148,28 +150,35 @@ function seedFor(index) {
 }
 
 function createGradientFrame(index) {
-  const canvas = createCanvas(WIDTH, HEIGHT);
+  const canvas = createCanvas(CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
   const context = canvas.getContext('2d');
   const [base, mid, light] = PALETTES[index % PALETTES.length];
-  const background = context.createLinearGradient(0, 0, WIDTH, HEIGHT);
+  const background = context.createLinearGradient(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
   background.addColorStop(0, base);
   background.addColorStop(0.58, mid);
   background.addColorStop(1, '#05070c');
   context.fillStyle = background;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
+  context.fillRect(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
 
-  const glow = context.createRadialGradient(WIDTH * 0.68, HEIGHT * 0.32, 4, WIDTH * 0.68, HEIGHT * 0.32, WIDTH * 0.72);
+  const glow = context.createRadialGradient(
+    CINEMATIC_FRAME_WIDTH * 0.68,
+    CINEMATIC_FRAME_HEIGHT * 0.32,
+    4,
+    CINEMATIC_FRAME_WIDTH * 0.68,
+    CINEMATIC_FRAME_HEIGHT * 0.32,
+    CINEMATIC_FRAME_WIDTH * 0.72,
+  );
   glow.addColorStop(0, `${light}55`);
   glow.addColorStop(1, `${light}00`);
   context.fillStyle = glow;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
+  context.fillRect(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
 
   let seed = seedFor(index);
   for (let particle = 0; particle < 1800; particle += 1) {
     seed = (1664525 * seed + 1013904223) >>> 0;
-    const x = seed % WIDTH;
+    const x = seed % CINEMATIC_FRAME_WIDTH;
     seed = (1664525 * seed + 1013904223) >>> 0;
-    const y = seed % HEIGHT;
+    const y = seed % CINEMATIC_FRAME_HEIGHT;
     const alpha = (seed % 12) / 100;
     context.fillStyle = `rgba(255,230,190,${alpha})`;
     context.fillRect(x, y, 1, 1);
@@ -179,38 +188,44 @@ function createGradientFrame(index) {
 
 async function writeImageKeyframe(outputPath, bytes, index) {
   const image = await loadImage(bytes);
-  const canvas = createCanvas(WIDTH, HEIGHT);
+  const canvas = createCanvas(CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
   const context = canvas.getContext('2d');
-  const scale = Math.max(WIDTH / image.width, HEIGHT / image.height);
+  const scale = Math.max(CINEMATIC_FRAME_WIDTH / image.width, CINEMATIC_FRAME_HEIGHT / image.height);
   const drawWidth = image.width * scale;
   const drawHeight = image.height * scale;
-  context.drawImage(image, (WIDTH - drawWidth) / 2, (HEIGHT - drawHeight) / 2, drawWidth, drawHeight);
-  drawScenePolish(context, index);
+  context.drawImage(
+    image,
+    (CINEMATIC_FRAME_WIDTH - drawWidth) / 2,
+    (CINEMATIC_FRAME_HEIGHT - drawHeight) / 2,
+    drawWidth,
+    drawHeight,
+  );
+  drawScenePolish(context, index, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
   await writeFile(outputPath, canvas.toBuffer('image/jpeg', 84));
 }
 
-function drawScenePolish(context, index) {
-  const vignette = context.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.14, WIDTH / 2, HEIGHT / 2, HEIGHT * 0.73);
+function drawScenePolish(context, index, width, height) {
+  const vignette = context.createRadialGradient(width / 2, height / 2, height * 0.14, width / 2, height / 2, height * 0.73);
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
   vignette.addColorStop(0.72, 'rgba(0,0,0,0.12)');
   vignette.addColorStop(1, 'rgba(0,0,0,0.68)');
   context.fillStyle = vignette;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
+  context.fillRect(0, 0, width, height);
 
-  const topBottom = context.createLinearGradient(0, 0, 0, HEIGHT);
+  const topBottom = context.createLinearGradient(0, 0, 0, height);
   topBottom.addColorStop(0, 'rgba(0,0,0,0.46)');
   topBottom.addColorStop(0.22, 'rgba(0,0,0,0)');
   topBottom.addColorStop(0.72, 'rgba(0,0,0,0)');
   topBottom.addColorStop(1, 'rgba(0,0,0,0.6)');
   context.fillStyle = topBottom;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
+  context.fillRect(0, 0, width, height);
 
   let seed = seedFor(index + 11);
   for (let particle = 0; particle < 34; particle += 1) {
     seed = (1664525 * seed + 1013904223) >>> 0;
-    const x = seed % WIDTH;
+    const x = seed % width;
     seed = (1664525 * seed + 1013904223) >>> 0;
-    const y = seed % HEIGHT;
+    const y = seed % height;
     const radius = 0.6 + (seed % 18) / 10;
     context.globalAlpha = 0.12 + (seed % 12) / 100;
     context.shadowColor = '#f4c98a';
@@ -226,7 +241,7 @@ function drawScenePolish(context, index) {
 
 function createScenePolish(index) {
   const canvas = createCanvas(WIDTH, HEIGHT);
-  drawScenePolish(canvas.getContext('2d'), index);
+  drawScenePolish(canvas.getContext('2d'), index, WIDTH, HEIGHT);
   return canvas.toBuffer('image/png');
 }
 

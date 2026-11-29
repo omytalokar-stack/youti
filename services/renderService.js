@@ -5,7 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import ffmpeg from 'fluent-ffmpeg';
-import { createCinematicVisuals } from './cinematicVisualService.js';
+import {
+  CINEMATIC_FRAME_HEIGHT,
+  CINEMATIC_FRAME_WIDTH,
+  createCinematicVisuals,
+} from './cinematicVisualService.js';
 import { fitSubtitleBeatsToDuration } from './subtitleTiming.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -202,6 +206,16 @@ export function buildVisualInputLayout(scenes) {
   return { overlayInputIndices, captionInputIndex: nextInputIndex };
 }
 
+export function buildSceneVideoFilter(scene, index, sceneDuration) {
+  const phase = (index * 0.9).toFixed(2);
+  const panX = `(in_w-out_w)*(0.5+0.45*sin(t*0.35+${phase}))`;
+  const panY = `(in_h-out_h)*(0.5+0.45*cos(t*0.28+${phase}))`;
+  const videoSourceFilters = scene.mediaType === 'video'
+    ? `scale=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT}:force_original_aspect_ratio=increase,crop=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT},fps=${VIDEO_FPS},`
+    : '';
+  return `[${index}:v]${videoSourceFilters}crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:'${panX}':'${panY}',setsar=1,trim=duration=${sceneDuration},setpts=PTS-STARTPTS[scene${index}]`;
+}
+
 export async function renderShort({ voiceoverPath, hook, script, visualMood, subtitleBeats, outputPath }) {
   if (!Array.isArray(subtitleBeats) || subtitleBeats.length === 0) {
     throw new Error('At least one timestamped subtitle beat is required to render a Short.');
@@ -291,13 +305,8 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       const sceneLabels = [];
       visuals.scenes.forEach((scene, index) => {
         const sceneDuration = (scene.end - scene.start).toFixed(3);
-        const zoom = scene.mediaType === 'image'
-          ? "zoompan=z='min(zoom+0.00055,1.04)':d=1"
-          : "zoompan=z='min(zoom+0.0003,1.025)':d=1";
         const label = `scene${index}`;
-        filters.push(
-          `[${index}:v]scale=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT},setsar=1,fps=${VIDEO_FPS},${zoom}:s=${VIDEO_WIDTH}x${VIDEO_HEIGHT}:fps=${VIDEO_FPS},trim=duration=${sceneDuration},setpts=PTS-STARTPTS[${label}]`,
-        );
+        filters.push(buildSceneVideoFilter(scene, index, sceneDuration));
         sceneLabels.push(`[${label}]`);
       });
       filters.push(`${sceneLabels.join('')}concat=n=${visuals.scenes.length}:v=1:a=0[vbase]`);
