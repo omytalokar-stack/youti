@@ -177,7 +177,7 @@ function createGradientFrame(index) {
   return canvas.toBuffer('image/jpeg', 82);
 }
 
-async function writeImageKeyframe(outputPath, bytes) {
+async function writeImageKeyframe(outputPath, bytes, index) {
   const image = await loadImage(bytes);
   const canvas = createCanvas(WIDTH, HEIGHT);
   const context = canvas.getContext('2d');
@@ -185,12 +185,11 @@ async function writeImageKeyframe(outputPath, bytes) {
   const drawWidth = image.width * scale;
   const drawHeight = image.height * scale;
   context.drawImage(image, (WIDTH - drawWidth) / 2, (HEIGHT - drawHeight) / 2, drawWidth, drawHeight);
+  drawScenePolish(context, index);
   await writeFile(outputPath, canvas.toBuffer('image/jpeg', 84));
 }
 
-function drawScenePolish(index) {
-  const canvas = createCanvas(WIDTH, HEIGHT);
-  const context = canvas.getContext('2d');
+function drawScenePolish(context, index) {
   const vignette = context.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.14, WIDTH / 2, HEIGHT / 2, HEIGHT * 0.73);
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
   vignette.addColorStop(0.72, 'rgba(0,0,0,0.12)');
@@ -223,6 +222,11 @@ function drawScenePolish(index) {
   }
   context.globalAlpha = 1;
   context.shadowBlur = 0;
+}
+
+function createScenePolish(index) {
+  const canvas = createCanvas(WIDTH, HEIGHT);
+  drawScenePolish(canvas.getContext('2d'), index);
   return canvas.toBuffer('image/png');
 }
 
@@ -350,7 +354,7 @@ export async function createCinematicVisuals({ script, durationSeconds, subtitle
         if (image.bytes.length > 15 * 1024 * 1024) {
           throw new Error('AI image generation returned an image larger than the 15 MB per-scene limit.');
         }
-        await writeImageKeyframe(mediaPath, image.bytes);
+        await writeImageKeyframe(mediaPath, image.bytes, index);
         mediaScenes.push({ ...scene, mediaPath, mediaType });
         global.gc?.();
         continue;
@@ -364,18 +368,24 @@ export async function createCinematicVisuals({ script, durationSeconds, subtitle
     const videoPath = await fetchPexelsVideo(scene.visualBeat, pexelsPath);
     if (videoPath) {
       mediaScenes.push({ ...scene, mediaPath: videoPath, mediaType: 'video' });
+      global.gc?.();
       continue;
     }
 
     const fallbackPath = path.join(workDirectory, `gradient-${index}-${randomUUID()}.jpg`);
-    await writeFile(fallbackPath, createGradientFrame(index));
+    await writeImageKeyframe(fallbackPath, createGradientFrame(index), index);
     mediaScenes.push({ ...scene, mediaPath: fallbackPath, mediaType: 'image' });
+    global.gc?.();
   }
 
   const polishedScenes = [];
   for (const [index, scene] of mediaScenes.entries()) {
+    if (scene.mediaType === 'image') {
+      polishedScenes.push(scene);
+      continue;
+    }
     const polishPath = path.join(workDirectory, `polish-${index}-${randomUUID()}.png`);
-    await writeFile(polishPath, drawScenePolish(index));
+    await writeFile(polishPath, createScenePolish(index));
     polishedScenes.push({ ...scene, polishPath });
   }
 

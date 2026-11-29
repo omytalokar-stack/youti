@@ -190,6 +190,18 @@ export async function assertFfmpegAvailable() {
   }
 }
 
+export function buildVisualInputLayout(scenes) {
+  const overlayInputIndices = new Map();
+  let nextInputIndex = scenes.length;
+  scenes.forEach((scene, index) => {
+    if (scene.polishPath) {
+      overlayInputIndices.set(index, nextInputIndex);
+      nextInputIndex += 1;
+    }
+  });
+  return { overlayInputIndices, captionInputIndex: nextInputIndex };
+}
+
 export async function renderShort({ voiceoverPath, hook, script, visualMood, subtitleBeats, outputPath }) {
   if (!Array.isArray(subtitleBeats) || subtitleBeats.length === 0) {
     throw new Error('At least one timestamped subtitle beat is required to render a Short.');
@@ -238,6 +250,7 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       visualMood,
       workDirectory: visualWorkDirectory,
     });
+    const { overlayInputIndices, captionInputIndex } = buildVisualInputLayout(visuals.scenes);
     const allAudioFiles = [...soundEffects, ...audioTracks];
     const musicFilePattern = /(?:ambient|bgm|music|suspense|tension)/i;
     const backgroundMusicFiles = allAudioFiles.filter((file) =>
@@ -290,14 +303,14 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       filters.push(`${sceneLabels.join('')}concat=n=${visuals.scenes.length}:v=1:a=0[vbase]`);
       let currentVideo = 'vbase';
       visuals.scenes.forEach((scene, index) => {
-        const inputIndex = visuals.scenes.length + index;
+        const inputIndex = overlayInputIndices.get(index);
+        if (inputIndex === undefined) return;
         const outputLabel = `polished${index}`;
         filters.push(
           `[${currentVideo}][${inputIndex}:v]overlay=x='2*sin(t*0.7)':y='3*cos(t*0.55)':shortest=1:eof_action=pass:enable='between(t,${scene.start.toFixed(3)},${scene.end.toFixed(3)})'[${outputLabel}]`,
         );
         currentVideo = outputLabel;
       });
-      const captionInputIndex = visuals.scenes.length * 2;
       const captionRowHeight = visuals.captions.rowHeight;
       const captionRowExpression = visuals.captions.cues
         .map((caption, index) =>
@@ -318,7 +331,7 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       filters.push(`[${currentVideo}]format=yuv420p[vout]`);
       return filters;
     };
-    const voiceoverInputIndex = visuals.scenes.length * 2 + 1;
+    const voiceoverInputIndex = captionInputIndex + 1;
     const musicInputIndex = voiceoverInputIndex + 1;
     const audioFilters = [
       `[${voiceoverInputIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=1[voice]`,
@@ -357,7 +370,9 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
           : ['-stream_loop', '-1']);
       });
       for (const scene of visuals.scenes) {
-        command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
+        if (scene.polishPath) {
+          command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
+        }
       }
       command.input(visuals.captions.path).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
       command.input(voiceoverPath);
