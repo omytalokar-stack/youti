@@ -11,13 +11,80 @@ import { assertFfmpegAvailable, renderShort } from './renderService.js';
 import { generateVoiceover } from './ttsService.js';
 import { fetchChannelSummary } from './youtubeService.js';
 import { uploadVideoToYouTube } from './youtubeUploadService.js';
-import { runPublishStage } from './publishStage.js';
+import { runPreviewStage, runPublishStage } from './publishStage.js';
 import { fetchRecentVideoTopics } from './scriptService.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const RENDERS_DIRECTORY = path.join(PROJECT_ROOT, 'renders');
 const UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
+
+async function renderAutomatedShort(channelId, runStage = runPublishStage) {
+  await runStage('preparing-workspace', async () => {
+    await mkdir(TEMP_DIRECTORY, { recursive: true });
+    await mkdir(RENDERS_DIRECTORY, { recursive: true });
+  });
+  const voiceoverPath = path.join(TEMP_DIRECTORY, `voiceover-${randomUUID()}.mp3`);
+  const renderPath = path.join(RENDERS_DIRECTORY, 'short_output.mp4');
+
+  let pipelineError;
+  try {
+    await runStage('checking-video-tools', () => assertFfmpegAvailable());
+    const memory = await runStage('loading-channel-memory', () => BrainMemory.findOneAndUpdate(
+      { channelId },
+      { $setOnInsert: { channelId } },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    ));
+    const channel = await runStage('loading-youtube-channel', () => fetchChannelSummary(channelId));
+    const recentVideos = await runStage('loading-recent-video-history', () =>
+      fetchRecentVideoTopics(channelId));
+    const { learning, learningWarning } = await runStage('learning-from-channel-analytics', () =>
+      refreshChannelBrain(memory, channelId));
+    const generated = await runStage('generating-short-script', () =>
+      generateAutomatedShort(memory, channel, recentVideos, learning));
+    await runStage('validating-generated-metadata', () => {
+      if (!generated.title.trim() || generated.title.length > 100 || generated.description.length > 5000) {
+        throw new Error('Gemini generated YouTube metadata outside the supported title or description length.');
+      }
+    });
+    await runStage('generating-voiceover', () => generateVoiceover(generated.script, voiceoverPath));
+    const rendered = await runStage('rendering-video', () => renderShort({
+      voiceoverPath,
+      hook: generated.hook,
+      script: generated.script,
+      visualMood: learning.visualMood,
+      subtitleBeats: generated.subtitleBeats,
+      outputPath: renderPath,
+    }));
+    return { memory, generated, rendered, learningWarning };
+  } catch (error) {
+    pipelineError = error;
+    throw error;
+  } finally {
+    try {
+      await runStage('cleaning-temporary-files', () => rm(voiceoverPath, { force: true }));
+    } catch (cleanupError) {
+      if (pipelineError) {
+        console.error('[render] temporary-file cleanup also failed after the pipeline error.');
+        console.error(cleanupError);
+      } else {
+        throw cleanupError;
+      }
+    }
+  }
+}
+
+export async function previewAutomatedShort(channelId) {
+  const { generated, rendered } = await renderAutomatedShort(channelId, runPreviewStage);
+  return {
+    ok: true,
+    videoUrl: '/renders/short_output.mp4',
+    title: generated.title,
+    hook: generated.hook,
+    script: generated.script,
+    durationSeconds: rendered.durationSeconds,
+  };
+}
 
 export async function publishAutomatedShort(channelId) {
   const credential = await runPublishStage('loading-channel-credentials', () =>
@@ -33,91 +100,41 @@ export async function publishAutomatedShort(channelId) {
     throw error;
   }
 
-  await runPublishStage('preparing-workspace', async () => {
-    await mkdir(TEMP_DIRECTORY, { recursive: true });
-    await mkdir(RENDERS_DIRECTORY, { recursive: true });
-  });
-  const voiceoverPath = path.join(TEMP_DIRECTORY, `voiceover-${randomUUID()}.mp3`);
-  const renderPath = path.join(RENDERS_DIRECTORY, 'short_output.mp4');
+  const { memory, generated, rendered, learningWarning } = await renderAutomatedShort(channelId);
+  const publishPrivacy = memory.publishPrivacy ?? 'private';
+  const uploaded = await runPublishStage('uploading-to-youtube', () => uploadVideoToYouTube(channelId, {
+    filePath: rendered.outputPath,
+    title: generated.title,
+    description: generated.description,
+    tags: generated.tags,
+  }, { privacyStatus: publishPrivacy }));
 
-  let pipelineError;
-  try {
-    await runPublishStage('checking-video-tools', () => assertFfmpegAvailable());
-    const memory = await runPublishStage('loading-channel-memory', () => BrainMemory.findOneAndUpdate(
-      { channelId },
-      { $setOnInsert: { channelId } },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-    ));
-    const publishPrivacy = memory.publishPrivacy ?? 'private';
-    const channel = await runPublishStage('loading-youtube-channel', () => fetchChannelSummary(channelId));
-    const recentVideos = await runPublishStage('loading-recent-video-history', () =>
-      fetchRecentVideoTopics(channelId));
-    const { learning, learningWarning } = await runPublishStage('learning-from-channel-analytics', () =>
-      refreshChannelBrain(memory, channelId));
-    const generated = await runPublishStage('generating-short-script', () =>
-      generateAutomatedShort(memory, channel, recentVideos, learning));
-    await runPublishStage('validating-generated-metadata', async () => {
-      if (!generated.title.trim() || generated.title.length > 100 || generated.description.length > 5000) {
-        throw new Error('Gemini generated YouTube metadata outside the supported title or description length.');
-      }
-    });
-    await runPublishStage('generating-voiceover', () => generateVoiceover(generated.script, voiceoverPath));
-    const rendered = await runPublishStage('rendering-video', () => renderShort({
-      voiceoverPath,
-      hook: generated.hook,
-      script: generated.script,
-      visualMood: learning.visualMood,
-      subtitleBeats: generated.subtitleBeats,
-      outputPath: renderPath,
-    }));
-    const uploaded = await runPublishStage('uploading-to-youtube', () => uploadVideoToYouTube(channelId, {
-      filePath: rendered.outputPath,
-      title: generated.title,
-      description: generated.description,
-      tags: generated.tags,
-    }, { privacyStatus: publishPrivacy }));
-
-    await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
-      { channelId, videoId: uploaded.videoId },
-      {
-        $set: {
-          channelId,
-          videoId: uploaded.videoId,
-          title: uploaded.title,
-          hookUsed: generated.hook,
-          tags: generated.tags,
-          uploadDate: new Date(),
-          status: uploaded.privacyStatus,
-        },
+  await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
+    { channelId, videoId: uploaded.videoId },
+    {
+      $set: {
+        channelId,
+        videoId: uploaded.videoId,
+        title: uploaded.title,
+        hookUsed: generated.hook,
+        tags: generated.tags,
+        uploadDate: new Date(),
+        status: uploaded.privacyStatus,
       },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-    ));
-    memory.lastAutonomousRun = new Date();
-    await runPublishStage('saving-channel-memory', () => memory.save());
+    },
+    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+  ));
+  memory.lastAutonomousRun = new Date();
+  await runPublishStage('saving-channel-memory', () => memory.save());
 
-    return {
-      channelId,
-      videoId: uploaded.videoId,
-      title: uploaded.title,
-      url: uploaded.url,
-      privacyStatus: uploaded.privacyStatus,
-      durationSeconds: rendered.durationSeconds,
-      uploadedAt: memory.lastAutonomousRun.toISOString(),
-      ...(learningWarning ? { learningWarning } : {}),
-    };
-  } catch (error) {
-    pipelineError = error;
-    throw error;
-  } finally {
-    try {
-      await runPublishStage('cleaning-temporary-files', () => rm(voiceoverPath, { force: true }));
-    } catch (cleanupError) {
-      if (pipelineError) {
-        console.error('[publish] temporary-file cleanup also failed after the pipeline error.');
-        console.error(cleanupError);
-      } else {
-        throw cleanupError;
-      }
-    }
-  }
+  return {
+    channelId,
+    videoId: uploaded.videoId,
+    title: uploaded.title,
+    url: uploaded.url,
+    privacyStatus: uploaded.privacyStatus,
+    durationSeconds: rendered.durationSeconds,
+    uploadedAt: memory.lastAutonomousRun.toISOString(),
+    ...(learningWarning ? { learningWarning } : {}),
+  };
 }

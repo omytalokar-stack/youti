@@ -2,6 +2,7 @@ import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
 import morgan from 'morgan';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectDB } from './config/db.js';
 import AutomationScheduleState from './models/AutomationScheduleState.js';
@@ -48,6 +49,19 @@ app.get('/api/health', async (req, res, next) => {
   }
 });
 
+app.use('/renders', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.query.download === '1') {
+    res.setHeader('Content-Disposition', 'attachment; filename="short_output.mp4"');
+  }
+  next();
+});
+app.use('/renders', express.static(path.join(process.cwd(), 'renders'), {
+  setHeaders(res) {
+    res.setHeader('Cache-Control', 'no-store');
+  },
+}));
+
 app.use('/api/automation', automationRoutes);
 app.use('/api/brain', brainRoutes);
 app.use('/api/youtube', youtubeRoutes);
@@ -63,7 +77,8 @@ app.use((error, req, res, next) => {
   const statusCode = Number.isInteger(error.statusCode) ? error.statusCode : 500;
   if (statusCode >= 500) {
     if (error.publishStage) {
-      console.error(`[publish] failed during ${error.publishStage}.`);
+      const pipeline = error.pipeline === 'preview' ? 'preview' : 'publish';
+      console.error(`[${pipeline}] failed during ${error.publishStage}.`);
     }
     console.error(error);
   }

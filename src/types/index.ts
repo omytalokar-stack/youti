@@ -64,6 +64,14 @@ export interface PublishedShort {
   learningWarning?: string;
 }
 
+export interface RenderPreview {
+  videoUrl: string;
+  title: string;
+  hook: string;
+  script: string;
+  durationSeconds: number;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'gemini';

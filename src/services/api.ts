@@ -4,6 +4,16 @@ const API_BASE_URL = configuredApiUrl
     ? configuredApiUrl
     : `${configuredApiUrl}/api`
   : '/api';
+const API_ORIGIN = configuredApiUrl
+  ? configuredApiUrl.endsWith('/api')
+    ? configuredApiUrl.slice(0, -4)
+    : configuredApiUrl
+  : '';
+
+export function apiResourceUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_ORIGIN}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;

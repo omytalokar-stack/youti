@@ -6,11 +6,12 @@ import {
   MistakeLog,
   PublishPrivacy,
   PublishedShort,
+  RenderPreview,
   ProvenTactic,
   TabId,
   VideoMetric,
 } from '../types';
-import { apiRequest } from '../services/api';
+import { apiRequest, apiResourceUrl } from '../services/api';
 
 export interface ToastMessage {
   id: string;
@@ -65,11 +66,14 @@ interface AppContextType {
   mistakeLogs: MistakeLog[];
   isPipelineRunning: boolean;
   publishedShort: PublishedShort | null;
+  isPreviewRunning: boolean;
+  renderPreview: RenderPreview | null;
   lastAutonomousRun: string | null;
   publishPrivacy: PublishPrivacy;
   isSavingPublishPrivacy: boolean;
   savePublishPrivacy: (publishPrivacy: PublishPrivacy) => Promise<void>;
   publishShort: () => Promise<void>;
+  previewShort: () => Promise<void>;
   addProvenTactic: (tactic: Omit<ProvenTactic, 'id' | 'createdAt'>) => Promise<void>;
   addMistakeLog: (log: Omit<MistakeLog, 'id' | 'resolvedAt'>) => Promise<void>;
   toggleAutonomousMode: () => Promise<void>;
@@ -131,6 +135,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mistakeLogs, setMistakeLogs] = useState<MistakeLog[]>([]);
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
   const [publishedShort, setPublishedShort] = useState<PublishedShort | null>(null);
+  const [isPreviewRunning, setIsPreviewRunning] = useState(false);
+  const [renderPreview, setRenderPreview] = useState<RenderPreview | null>(null);
   const [lastAutonomousRun, setLastAutonomousRun] = useState<string | null>(null);
   const [publishPrivacyByChannel, setPublishPrivacyByChannel] = useState<Record<string, PublishPrivacy>>({});
   const [isSavingPublishPrivacy, setIsSavingPublishPrivacy] = useState(false);
@@ -300,6 +306,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     setPublishedShort(null);
+    setRenderPreview(null);
     setLastAutonomousRun(null);
     void refreshStats();
     const interval = window.setInterval(() => {
@@ -397,12 +404,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const clearChat = useCallback(() => setChatMessages([]), []);
 
   const publishShort = useCallback(async () => {
-    if (!settings.selectedChannelId || isPipelineRunning) {
+    if (!settings.selectedChannelId || isPipelineRunning || isPreviewRunning) {
       if (!settings.selectedChannelId) addToast('Connect YouTube first', 'Authorize a channel and grant upload access before publishing a Short.', 'warning');
       return;
     }
     setIsPipelineRunning(true);
     setPublishedShort(null);
+    setRenderPreview(null);
     try {
       const result = await apiRequest<PublishedShort>('/brain/publish', {
         method: 'POST',
@@ -423,7 +431,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setIsPipelineRunning(false);
     }
-  }, [addToast, isPipelineRunning, refreshChannels, refreshStats, settings.selectedChannelId]);
+  }, [addToast, isPipelineRunning, isPreviewRunning, refreshChannels, refreshStats, settings.selectedChannelId]);
+
+  const previewShort = useCallback(async () => {
+    if (!settings.selectedChannelId || isPipelineRunning || isPreviewRunning) {
+      if (!settings.selectedChannelId) {
+        addToast('Connect YouTube first', 'Authorize a channel before generating a video preview.', 'warning');
+      }
+      return;
+    }
+    setIsPreviewRunning(true);
+    setRenderPreview(null);
+    try {
+      const result = await apiRequest<{ ok: boolean } & RenderPreview>('/brain/preview', {
+        method: 'POST',
+        body: JSON.stringify({ channelId: settings.selectedChannelId }),
+      });
+      if (
+        result.ok !== true ||
+        typeof result.videoUrl !== 'string' ||
+        !result.videoUrl.startsWith('/renders/') ||
+        typeof result.title !== 'string' ||
+        typeof result.hook !== 'string' ||
+        typeof result.script !== 'string' ||
+        !Number.isFinite(result.durationSeconds)
+      ) {
+        throw new Error('Backend returned an invalid video preview response.');
+      }
+      const videoUrl = new URL(apiResourceUrl(result.videoUrl), window.location.origin);
+      videoUrl.searchParams.set('v', String(Date.now()));
+      setRenderPreview({ ...result, videoUrl: videoUrl.toString() });
+      addToast('Preview ready', `${result.title} · ${result.durationSeconds.toFixed(1)} seconds. No YouTube upload was made.`, 'success');
+    } catch (error) {
+      addToast('Video preview failed', error instanceof Error ? error.message : 'Could not render the video preview.', 'error');
+    } finally {
+      setIsPreviewRunning(false);
+    }
+  }, [addToast, isPipelineRunning, isPreviewRunning, settings.selectedChannelId]);
 
   const addProvenTactic = useCallback(async (tactic: Omit<ProvenTactic, 'id' | 'createdAt'>) => {
     if (!settings.selectedChannelId) {
@@ -513,11 +557,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mistakeLogs,
     isPipelineRunning,
     publishedShort,
+    isPreviewRunning,
+    renderPreview,
     lastAutonomousRun,
     publishPrivacy,
     isSavingPublishPrivacy,
     savePublishPrivacy,
     publishShort,
+    previewShort,
     addProvenTactic,
     addMistakeLog,
     toggleAutonomousMode,

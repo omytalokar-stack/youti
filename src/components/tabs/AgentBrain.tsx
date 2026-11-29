@@ -15,6 +15,7 @@ export const AgentBrain: React.FC = () => {
     isSavingPublishPrivacy,
     savePublishPrivacy,
     isPipelineRunning,
+    isPreviewRunning,
     publishShort,
     addProvenTactic,
     addMistakeLog,
@@ -109,7 +110,7 @@ export const AgentBrain: React.FC = () => {
           </button>
           <button
             onClick={() => void publishShort()}
-            disabled={!channel || isPipelineRunning}
+            disabled={!channel || isPipelineRunning || isPreviewRunning}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50"
           >
             {isPipelineRunning ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}

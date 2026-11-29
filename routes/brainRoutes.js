@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import BrainMemory from '../models/BrainMemory.js';
-import { publishAutomatedShort } from '../services/automationService.js';
+import YouTubeCredential from '../models/YouTubeCredential.js';
+import { previewAutomatedShort, publishAutomatedShort } from '../services/automationService.js';
 import { claimChannelLease, releaseChannelLease } from '../services/automationLockService.js';
 import { markManualPublishAsScheduledSuccess } from '../services/automationScheduleStateService.js';
 import { generateAutomatedShort, generateChatResponse } from '../services/geminiService.js';
@@ -103,6 +104,41 @@ router.post('/publish', asyncHandler(async (req, res) => {
       await releaseChannelLease(normalizedChannelId, leaseId);
     } catch (error) {
       console.error(`[automation] Could not release manual publishing lease for channel ${normalizedChannelId}:`, error);
+    }
+  }
+}));
+
+router.post('/preview', asyncHandler(async (req, res) => {
+  const { channelId } = req.body ?? {};
+  if (channelId !== undefined && !isNonEmptyString(channelId)) {
+    return res.status(400).json({ error: 'channelId must be a non-empty string when provided.' });
+  }
+
+  let normalizedChannelId = isNonEmptyString(channelId) ? channelId.trim() : null;
+  if (!normalizedChannelId) {
+    const credential = await YouTubeCredential.findOne()
+      .sort({ updatedAt: -1 })
+      .select('channelId')
+      .lean();
+    if (!credential) {
+      return res.status(401).json({ error: 'Connect a YouTube channel before generating a preview.' });
+    }
+    normalizedChannelId = credential.channelId;
+  }
+
+  const leaseId = await claimChannelLease(normalizedChannelId);
+  if (!leaseId) {
+    return res.status(409).json({ error: 'A video is already being generated or uploaded for this channel.' });
+  }
+
+  try {
+    const result = await previewAutomatedShort(normalizedChannelId);
+    return res.json(result);
+  } finally {
+    try {
+      await releaseChannelLease(normalizedChannelId, leaseId);
+    } catch (error) {
+      console.error(`[automation] Could not release preview lease for channel ${normalizedChannelId}:`, error);
     }
   }
 }));

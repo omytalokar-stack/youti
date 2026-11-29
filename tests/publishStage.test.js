@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runPublishStage } from '../services/publishStage.js';
+import { runPreviewStage, runPublishStage } from '../services/publishStage.js';
 
 test('runPublishStage returns successful results unchanged', async () => {
   const result = await runPublishStage('rendering-video', async () => 'rendered.mp4');
@@ -36,6 +36,21 @@ test('runPublishStage warns against retries when upload recording fails', async 
     (error) => {
       assert.match(error.publicMessage, /Check YouTube before retrying/);
       assert.match(error.publicMessage, /saving-upload-record/);
+      return true;
+    },
+  );
+});
+
+test('runPreviewStage reports render failures without implying a YouTube upload', async () => {
+  await assert.rejects(
+    runPreviewStage('rendering-video', async () => {
+      throw new Error('FFmpeg timeout');
+    }),
+    (error) => {
+      assert.equal(error.pipeline, 'preview');
+      assert.equal(error.publishStage, 'rendering-video');
+      assert.match(error.publicMessage, /Video preview failed during rendering-video/);
+      assert.doesNotMatch(error.publicMessage, /YouTube may already have accepted/);
       return true;
     },
   );

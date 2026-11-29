@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { Globe, Lock, Play, RefreshCw, Plus, Radio } from 'lucide-react';
+import { Eye, Globe, Lock, Play, RefreshCw, Plus, Radio } from 'lucide-react';
 
 export const Header: React.FC = () => {
   const {
@@ -11,6 +11,9 @@ export const Header: React.FC = () => {
     publishPrivacy,
     publishShort, 
     isPipelineRunning,
+    isPreviewRunning,
+    renderPreview,
+    previewShort,
     clearChat 
   } = useApp();
 
@@ -29,7 +32,12 @@ export const Header: React.FC = () => {
     }
   };
 
+  const previewDownloadUrl = renderPreview
+    ? `${renderPreview.videoUrl}${renderPreview.videoUrl.includes('?') ? '&' : '?'}download=1`
+    : undefined;
+
   return (
+    <>
     <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/90 px-3 backdrop-blur-md dark:border-[#282a2c] dark:bg-[#131314]/90 sm:gap-4 sm:px-4 md:px-6">
       {/* Workspace context */}
       <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-slate-500 dark:text-slate-400 sm:gap-3">
@@ -67,7 +75,7 @@ export const Header: React.FC = () => {
         )}
       </div>
 
-      {/* Zone 3: 1 Contextual Primary Action Button */}
+      {/* Zone 3: Primary and preview actions */}
       <div className="flex shrink-0 items-center gap-2">
         {activeTab === 'gemini' ? (
           <button
@@ -78,28 +86,44 @@ export const Header: React.FC = () => {
             <span>New Chat</span>
           </button>
         ) : activeTab === 'brain' || activeTab === 'analytics' ? (
-          <button
-            onClick={() => void publishShort()}
-            disabled={isPipelineRunning || !settings.selectedChannelId}
-            aria-label={publishPrivacy === 'private'
-              ? 'Generate a YouTube Short and save it as a private draft'
-              : 'Generate a YouTube Short and publish it publicly now'}
-            className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 px-2.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:from-indigo-500 hover:to-purple-500 hover:shadow-indigo-500/20 disabled:opacity-50 sm:px-3.5"
-          >
-            {isPipelineRunning ? (
-              <>
+          <>
+            <button
+              onClick={() => void previewShort()}
+              disabled={isPipelineRunning || isPreviewRunning || !settings.selectedChannelId}
+              aria-label="Preview Video (No Upload)"
+              className="flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-2.5 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-900 dark:bg-[#1a1b1e] dark:text-indigo-300 dark:hover:bg-[#24252a] sm:px-3"
+            >
+              {isPreviewRunning ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span className="hidden sm:inline">Creating & uploading...</span>
-                <span className="sm:hidden">Creating…</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span className="hidden sm:inline">{publishPrivacy === 'private' ? 'Create Private Draft' : 'Create & Publish Short'}</span>
-                <span className="sm:hidden">Create Short</span>
-              </>
-            )}
-          </button>
+              ) : (
+                <Eye className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{isPreviewRunning ? 'Rendering preview…' : 'Preview Video (No Upload)'}</span>
+              <span className="sm:hidden">{isPreviewRunning ? 'Rendering…' : 'Preview'}</span>
+            </button>
+            <button
+              onClick={() => void publishShort()}
+              disabled={isPipelineRunning || isPreviewRunning || !settings.selectedChannelId}
+              aria-label={publishPrivacy === 'private'
+                ? 'Generate a YouTube Short and save it as a private draft'
+                : 'Generate a YouTube Short and publish it publicly now'}
+              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 px-2.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:from-indigo-500 hover:to-purple-500 hover:shadow-indigo-500/20 disabled:opacity-50 sm:px-3.5"
+            >
+              {isPipelineRunning ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span className="hidden sm:inline">Creating & uploading...</span>
+                  <span className="sm:hidden">Creating…</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span className="hidden sm:inline">{publishPrivacy === 'private' ? 'Create Private Draft' : 'Create & Publish Short'}</span>
+                  <span className="sm:hidden">Create Short</span>
+                </>
+              )}
+            </button>
+          </>
         ) : (
           <button
             onClick={() => setActiveTab('analytics')}
@@ -112,5 +136,50 @@ export const Header: React.FC = () => {
         )}
       </div>
     </header>
+    {(isPreviewRunning || renderPreview) && (
+      <section
+        aria-label="Rendered video preview"
+        className="shrink-0 border-b border-slate-200 bg-slate-50 px-3 py-3 dark:border-[#282a2c] dark:bg-[#18191b] sm:px-4 md:px-6"
+      >
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-start">
+          {isPreviewRunning ? (
+            <p role="status" className="flex items-center gap-2 py-2 text-sm text-slate-600 dark:text-slate-300">
+              <RefreshCw className="h-4 w-4 animate-spin" />
+              Rendering preview video. This does not upload to YouTube.
+            </p>
+          ) : renderPreview && (
+            <>
+              <video
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+                src={renderPreview.videoUrl}
+                aria-label={`Preview video: ${renderPreview.title}`}
+                className="aspect-[9/16] max-h-[360px] w-auto max-w-full rounded-lg bg-black"
+              />
+              <div className="min-w-0 flex-1 space-y-2 text-sm">
+                <h2 className="font-semibold text-slate-900 dark:text-white">{renderPreview.title}</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Hook: {renderPreview.hook} · {renderPreview.durationSeconds.toFixed(1)} seconds
+                </p>
+                <details className="text-xs text-slate-600 dark:text-slate-300">
+                  <summary className="cursor-pointer font-medium">View spoken script</summary>
+                  <p className="mt-2 whitespace-pre-wrap">{renderPreview.script}</p>
+                </details>
+                <a
+                  href={previewDownloadUrl}
+                  download="short_output.mp4"
+                  className="inline-flex rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                >
+                  Download MP4
+                </a>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+    )}
+    </>
   );
 };
