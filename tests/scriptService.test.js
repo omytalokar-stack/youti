@@ -37,7 +37,7 @@ test('fallback scripts come from a diverse pool and do not repeat consecutively'
   assert.notEqual(memory.lastFallbackScriptIndex, firstIndex);
   assert.notEqual(second.title, first.title);
   assert.equal(first.subtitleBeats.map(({ text }) => text).join(' '), first.script);
-  assert.ok(countSpokenWords(first.script) >= 50 && countSpokenWords(first.script) <= 70);
+  assert.ok(countSpokenWords(first.script) >= 58 && countSpokenWords(first.script) <= 67);
   assert.equal(first.subtitleBeats.at(-1).end, 18 + ((countSpokenWords(first.script) - 50) / 20) * 6);
   assert.equal(first.subtitleBeats[0].end, 2);
   assert.ok(first.subtitleBeats.every(({ start, end }) => start >= 0 && end <= 24 && end > start));

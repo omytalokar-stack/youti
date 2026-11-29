@@ -153,7 +153,7 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     '{"hook":"string","script":"string","title":"string","description":"string","tags":["string"],"subtitleBeats":[{"start":0,"end":2,"text":"spoken phrase","highlightedWord":"word"}]}.',
     'Choose one specific topic yourself from the channel niche and context; do not ask the user for a topic. Prefer reliable, well-established facts and avoid precise claims you cannot support.',
     `TOPIC DIRECTION: Use the category "${topicDirection.category}" and explore this sub-niche: "${topicDirection.subNiche}". Choose a specific, factual angle that is not covered by the recent history.`,
-    'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 50 to 65 words (target 18 to 24 seconds at normal TTS speed). Count only spoken words in script.',
+    'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 56 to 64 words (target 19 to 23 seconds at normal TTS speed). Count only spoken words in script.',
     'Structure the script into 3 clear spoken segments: Part 1, a sharp pattern-interrupt hook in the first 0-2 seconds (~5 words); Part 2, the core mystery or scientific explanation; Part 3, a surprising payoff that transitions naturally into the exact opening sentence repeated verbatim as the final sentence. Keep the existing warm, curious, emotionally engaging storytelling tone.',
     'Write only natural spoken Hindi or Hinglish in script and subtitleBeats. Never include segment labels, quotation marks, stage directions, bracketed text, or instructions in spoken text.',
     'Split the exact spoken script into sequential subtitleBeats. Timestamps are seconds from the start, each beat is 1-4 seconds, text must match the spoken script exactly, and the final beat must end between 18 and 24 seconds. Highlight one important word per beat.',
@@ -214,8 +214,8 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     typeof generated !== 'object' ||
     requiredStrings.some((field) => typeof generated[field] !== 'string') ||
     !script ||
-    spokenWordCount < 50 ||
-    spokenWordCount > 65 ||
+    spokenWordCount < 56 ||
+    spokenWordCount > 64 ||
     !hasSeamlessLoop(script) ||
     subtitleScript !== script ||
     !Array.isArray(generated.tags) ||

@@ -105,8 +105,8 @@ export async function generateFallbackShort(channelMemory, random = Math.random)
   const eligibleScripts = fallbackScripts
     .map((fallback, index) => ({ fallback, index, script: makeLoopingScript(fallback.script ?? '') }))
     .filter(({ fallback, script }) =>
-      countSpokenWords(script) >= 50 &&
-      countSpokenWords(script) <= 70 &&
+      countSpokenWords(script) >= 58 &&
+      countSpokenWords(script) <= 67 &&
       typeof fallback?.hook === 'string' &&
       typeof fallback?.title === 'string' &&
       typeof fallback?.description === 'string' &&
