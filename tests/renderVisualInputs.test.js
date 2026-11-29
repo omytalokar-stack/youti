@@ -56,6 +56,33 @@ test('static fallback scenes avoid expensive per-frame camera motion', () => {
   assert.doesNotMatch(filter, /sin\(|cos\(|zoompan/);
 });
 
+test('vector frame sequences are upsampled to 24fps before smooth camera motion', () => {
+  const scene = {
+    mediaPath: 'vector-scene-%06d.jpg',
+    mediaType: 'frames',
+    frameRate: 8,
+    cameraMotion: true,
+  };
+  const command = buildSceneClipCommand({
+    scene,
+    index: 1,
+    sceneDuration: 4,
+    subtitlePath: 'captions.ass',
+  });
+  const argumentsList = command._getArguments();
+  const frameRateIndex = argumentsList.indexOf('-framerate');
+  const filter = buildSceneVideoFilter(scene, 1, 4, 'captions.ass').join(';');
+
+  assert.deepEqual(argumentsList.slice(frameRateIndex, frameRateIndex + 4), [
+    '-framerate',
+    '8',
+    '-start_number',
+    '0',
+  ]);
+  assert.match(filter, /^\[0:v\]fps=24,crop=720:1280:/);
+  assert.match(filter, /format=yuv420p\[vout\]/);
+});
+
 test('stock video scenes normalize before the moving crop and preserve the first-scene hook card', () => {
   const filter = buildSceneVideoFilter(
     { mediaType: 'video', polishPath: 'polish.png' },

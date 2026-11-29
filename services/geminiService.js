@@ -1,5 +1,9 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { getGeminiErrorStatus, runGeminiWithFallback } from './geminiApiKeys.js';
+import {
+  getGeminiErrorStatus,
+  removeUndefinedConfigValues,
+  runGeminiWithFallback,
+} from './geminiApiKeys.js';
 import {
   formatRecentVideoTopics,
   countSpokenWords,
@@ -102,11 +106,12 @@ async function generateContent(contents, config, models) {
             retryOptions: { attempts: 1 },
           },
         });
-        return client.models.generateContent({
+        const requestConfig = removeUndefinedConfigValues(config);
+        return client.models.generateContent(removeUndefinedConfigValues({
           model: requestedModel,
           contents,
-          config,
-        });
+          ...(requestConfig === undefined ? {} : { config: requestConfig }),
+        }));
       },
     });
     return { model, response };

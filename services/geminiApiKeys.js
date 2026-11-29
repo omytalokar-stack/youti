@@ -26,6 +26,24 @@ export function getGeminiApiKeys() {
   return uniqueKeys;
 }
 
+export function removeUndefinedConfigValues(value) {
+  if (Array.isArray(value)) {
+    return value.filter((item) => item !== undefined).map(removeUndefinedConfigValues);
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+  ) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, item]) => item !== undefined)
+        .map(([key, item]) => [key, removeUndefinedConfigValues(item)]),
+    );
+  }
+  return value;
+}
+
 function getErrorCode(error) {
   if (!error || typeof error !== 'object') return '';
   const rawCode = error.code ?? error.status ?? '';

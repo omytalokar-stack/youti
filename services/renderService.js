@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import ffmpeg from 'fluent-ffmpeg';
 import {
   CINEMATIC_FRAME_HEIGHT,
+  CINEMATIC_FRAME_RATE,
   CINEMATIC_FRAME_WIDTH,
   createAssSubtitleContent,
   createCinematicVisuals,
@@ -220,7 +221,9 @@ export function buildSceneVideoFilter(scene, index, sceneDuration, subtitlePath,
   const panY = `(in_h-out_h)*(0.5+0.45*cos(t*0.28+${phase}))`;
   const videoSourceFilters = scene.mediaType === 'video'
     ? `scale=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT}:force_original_aspect_ratio=increase,crop=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT},fps=${VIDEO_FPS},`
-    : '';
+    : scene.mediaType === 'frames'
+      ? `fps=${VIDEO_FPS},`
+      : '';
   const sceneCrop = scene.cameraMotion === true
     ? `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:'${panX}':'${panY}'`
     : `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}`;
@@ -275,9 +278,18 @@ export function buildSceneClipCommand({
   hookFont,
 }) {
   const command = ffmpeg().input(scene.mediaPath);
-  command.inputOptions(scene.mediaType === 'image'
-    ? ['-loop', '1', '-framerate', String(VIDEO_FPS)]
-    : ['-stream_loop', '-1']);
+  if (scene.mediaType === 'image') {
+    command.inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
+  } else if (scene.mediaType === 'frames') {
+    command.inputOptions([
+      '-framerate',
+      String(scene.frameRate ?? CINEMATIC_FRAME_RATE),
+      '-start_number',
+      '0',
+    ]);
+  } else {
+    command.inputOptions(['-stream_loop', '-1']);
+  }
   if (scene.polishPath) {
     command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
   }

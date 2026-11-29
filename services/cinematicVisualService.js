@@ -1,54 +1,34 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { createCanvas } from '@napi-rs/canvas';
 import { GoogleGenAI, Type } from '@google/genai';
-import { getGeminiApiKeys, getGeminiErrorStatus, runGeminiWithFallback } from './geminiApiKeys.js';
+import {
+  getGeminiApiKeys,
+  removeUndefinedConfigValues,
+  runGeminiWithFallback,
+} from './geminiApiKeys.js';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
 export const CINEMATIC_FRAME_WIDTH = 792;
 export const CINEMATIC_FRAME_HEIGHT = 1408;
+export const CINEMATIC_FRAME_RATE = 8;
 const PLAN_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
-const IMAGE_MODEL = 'gemini-2.5-flash-preview-image';
-const IMAGE_PROMPT_SUFFIX = 'Vertical 9:16 composition, photorealistic cinematic art direction, dark moody lighting, rich atmospheric depth, natural film grain, tactile realistic detail, subject framed safely for a mobile screen, no text, no letters, no logos, no watermark.';
-const MAX_STOCK_ASSET_BYTES = 20 * 1024 * 1024;
-const PALETTES = [
-  ['#08121d', '#25415b', '#d09052'],
-  ['#100b1b', '#41243b', '#cf7758'],
-  ['#071613', '#1d4947', '#c19c60'],
-  ['#17100b', '#51331e', '#e2a35e'],
-  ['#0b1021', '#26345a', '#8e719e'],
+const SCENE_TYPES = [
+  'hero_silhouette',
+  'split_comparison',
+  'mind_spotlight',
+  'timeline_reveal',
 ];
-
-export function isZeroImageQuotaError(error) {
-  const details = [];
-  let current = error;
-  for (let depth = 0; current && depth < 5; depth += 1) {
-    if (typeof current.message === 'string') details.push(current.message);
-    current = current.cause;
-  }
-  const message = details.join(' ');
-  return getGeminiErrorStatus(error) === 429
-    && /(?:limit|quota)[\s\S]{0,80}\b0\b/i.test(message);
-}
-
-export function createImageQuotaCache() {
-  const exhaustedKeys = new Set();
-  const fingerprint = (apiKey) => createHash('sha256').update(apiKey).digest('hex');
-  return {
-    availableKeys(apiKeys) {
-      return apiKeys.filter((apiKey) => !exhaustedKeys.has(fingerprint(apiKey)));
-    },
-    rememberZeroQuota(apiKey, error) {
-      if (!isZeroImageQuotaError(error)) return false;
-      exhaustedKeys.add(fingerprint(apiKey));
-      return true;
-    },
-  };
-}
-
-const imageQuotaCache = createImageQuotaCache();
+const SCENE_TYPE_SET = new Set(SCENE_TYPES);
+const PALETTES = [
+  { base: '#08121d', mid: '#25415b', accent: '#e5ae69', cool: '#65c9c4' },
+  { base: '#100b1b', mid: '#41243b', accent: '#e59467', cool: '#9b86dc' },
+  { base: '#071613', mid: '#1d4947', accent: '#dfbd73', cool: '#67c9a1' },
+  { base: '#17100b', mid: '#51331e', accent: '#f0b968', cool: '#d88766' },
+  { base: '#0b1021', mid: '#26345a', accent: '#d5a4ee', cool: '#79c5ee' },
+];
 
 const SCENE_PLAN_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -63,10 +43,32 @@ const SCENE_PLAN_RESPONSE_SCHEMA = {
           start: { type: Type.NUMBER },
           end: { type: Type.NUMBER },
           visualBeat: { type: Type.STRING },
+          sceneType: { type: Type.STRING, enum: SCENE_TYPES },
+          subject: { type: Type.STRING },
+          prop: { type: Type.STRING },
+          leftLabel: { type: Type.STRING },
+          rightLabel: { type: Type.STRING },
+          steps: {
+            type: Type.ARRAY,
+            minItems: '3',
+            maxItems: '4',
+            items: { type: Type.STRING },
+          },
           prompt: { type: Type.STRING },
         },
-        required: ['start', 'end', 'visualBeat', 'prompt'],
-        maxProperties: '4',
+        required: [
+          'start',
+          'end',
+          'visualBeat',
+          'sceneType',
+          'subject',
+          'prop',
+          'leftLabel',
+          'rightLabel',
+          'steps',
+          'prompt',
+        ],
+        maxProperties: '10',
       },
     },
   },
@@ -84,23 +86,47 @@ function parseJsonResponse(response, label) {
   }
 }
 
+function wordsFrom(value, limit = 4) {
+  return String(value ?? '')
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
 function createFallbackPlan(script, durationSeconds, mood) {
   const sentenceChunks = script.match(/[^.!?।]+[.!?।]?/gu)?.map((part) => part.trim()).filter(Boolean) ?? [script];
-  const count = 5;
+  const sceneTypes = [
+    'hero_silhouette',
+    'split_comparison',
+    'mind_spotlight',
+    'timeline_reveal',
+    'hero_silhouette',
+  ];
+  const props = ['temple arch', 'two contrasting paths', 'neural core', 'illuminated pillars', 'glowing horizon'];
   const words = script.trim().split(/\s+/u);
-  return Array.from({ length: count }, (_, index) => {
-    const start = (durationSeconds * index) / count;
-    const end = (durationSeconds * (index + 1)) / count;
+  return Array.from({ length: 5 }, (_, index) => {
+    const start = (durationSeconds * index) / 5;
+    const end = (durationSeconds * (index + 1)) / 5;
     const excerpt = words.slice(
-      Math.floor((words.length * index) / count),
-      Math.floor((words.length * (index + 1)) / count),
+      Math.floor((words.length * index) / 5),
+      Math.floor((words.length * (index + 1)) / 5),
     ).join(' ');
     const sentence = sentenceChunks[index % sentenceChunks.length];
     return {
       start,
       end,
       visualBeat: `${sentence} ${excerpt}`.trim(),
-      prompt: `${sentence}. Cinematic visual metaphor for: ${excerpt}. ${mood}. ${IMAGE_PROMPT_SUFFIX}`,
+      sceneType: sceneTypes[index],
+      subject: excerpt.slice(0, 72) || 'A curious thinker',
+      prop: props[index],
+      leftLabel: 'USUAL',
+      rightLabel: 'SMART',
+      steps: wordsFrom(excerpt, 4).length >= 3
+        ? wordsFrom(excerpt, 4)
+        : ['NOTICE', 'CONNECT', 'REVEAL'],
+      prompt: `${sentence}. ${mood}. Layered cinematic 2D vector storyboard with purposeful motion.`,
     };
   });
 }
@@ -116,37 +142,52 @@ function normalizeScenePlan(candidate, durationSeconds) {
       typeof scene.end !== 'number' ||
       typeof scene.prompt !== 'string' ||
       typeof scene.visualBeat !== 'string' ||
+      !SCENE_TYPE_SET.has(scene.sceneType) ||
       scene.prompt.trim().length < 20 ||
       !scene.visualBeat.trim() ||
       Math.abs(scene.start - previousEnd) > 0.15 ||
       (index === candidate.length - 1 && Math.abs(scene.end - durationSeconds) > 0.15) ||
-      scene.end <= scene.start
+      scene.end <= scene.start ||
+      scene.end > durationSeconds + 0.15
     ) {
       return null;
     }
-    const end = index === candidate.length - 1 ? durationSeconds : scene.end;
-    if (end > durationSeconds + 0.15) return null;
+    const steps = Array.isArray(scene.steps)
+      ? scene.steps.filter((step) => typeof step === 'string' && step.trim()).slice(0, 4)
+      : [];
     scenes.push({
       start: previousEnd,
-      end,
+      end: index === candidate.length - 1 ? durationSeconds : scene.end,
       visualBeat: scene.visualBeat.trim(),
-      prompt: `${scene.prompt.trim()} ${IMAGE_PROMPT_SUFFIX}`,
+      sceneType: scene.sceneType,
+      subject: typeof scene.subject === 'string' && scene.subject.trim()
+        ? scene.subject.trim()
+        : scene.visualBeat.trim(),
+      prop: typeof scene.prop === 'string' ? scene.prop.trim() : '',
+      leftLabel: typeof scene.leftLabel === 'string' ? scene.leftLabel.trim() : '',
+      rightLabel: typeof scene.rightLabel === 'string' ? scene.rightLabel.trim() : '',
+      steps,
+      prompt: scene.prompt.trim(),
     });
-    previousEnd = end;
+    previousEnd = scene.end;
   }
   if (Math.abs(previousEnd - durationSeconds) > 0.15) return null;
   scenes[scenes.length - 1].end = durationSeconds;
   return scenes;
 }
 
-export async function planCinematicScenes({ script, durationSeconds, visualMood = 'dark, atmospheric and suspenseful' }) {
+export async function planCinematicScenes({
+  script,
+  durationSeconds,
+  visualMood = 'dark, atmospheric and suspenseful',
+}) {
   const prompt = [
-    'Break this exact voiceover into 4 or 5 cohesive visual story beats for a vertical YouTube Short.',
-    `The full video lasts exactly ${durationSeconds.toFixed(2)} seconds. Use exact contiguous timestamps starting at 0 and ending at ${durationSeconds.toFixed(2)}.`,
-    'Return only JSON: {"scenes":[{"start":0,"end":4,"visualBeat":"short description","prompt":"ultra-detailed image prompt"}]}.',
+    'Break this exact voiceover into 4 or 5 cohesive vertical 2D vector storyboard beats.',
+    `The full video lasts exactly ${durationSeconds.toFixed(2)} seconds. Use contiguous timestamps starting at 0 and ending at ${durationSeconds.toFixed(2)}.`,
+    'Return only JSON with this shape: {"scenes":[{"start":0,"end":4,"visualBeat":"...","sceneType":"hero_silhouette","subject":"...","prop":"...","leftLabel":"...","rightLabel":"...","steps":["...","...","..."],"prompt":"..."}]}.',
     `Visual mood direction: ${visualMood}.`,
     `Voiceover script: ${script}`,
-    'Make each beat visually distinct while maintaining the same cinematic world, characters, palette and lighting continuity. Every image prompt must describe a specific photorealistic cinematic shot in dark moody lighting, vertical 9:16 composition, with no text inside the image.',
+    'Choose sceneType only from hero_silhouette, split_comparison, mind_spotlight, timeline_reveal. Use a scene type that clarifies that beat, rotate types when natural, and keep the same palette and visual world. Supply concise subject and prop descriptions, contrasting short labels for split_comparison, and 3-4 short progressive labels for steps. Describe clear layered shapes and purposeful motion in prompt; do not request photoreal images or text embedded in a generated image.',
   ].join('\n\n');
 
   try {
@@ -157,7 +198,7 @@ export async function planCinematicScenes({ script, durationSeconds, visualMood 
           apiKey,
           httpOptions: { timeout: 12000, retryOptions: { attempts: 1 } },
         });
-        return client.models.generateContent({
+        return client.models.generateContent(removeUndefinedConfigValues({
           model,
           contents: prompt,
           config: {
@@ -165,7 +206,7 @@ export async function planCinematicScenes({ script, durationSeconds, visualMood 
             responseSchema: SCENE_PLAN_RESPONSE_SCHEMA,
             temperature: 0.5,
           },
-        });
+        }));
       },
     });
     const parsed = parseJsonResponse(response, 'scene plan');
@@ -178,139 +219,501 @@ export async function planCinematicScenes({ script, durationSeconds, visualMood 
   return createFallbackPlan(script, durationSeconds, visualMood);
 }
 
-async function generateImage(prompt) {
-  const apiKeys = imageQuotaCache.availableKeys(getGeminiApiKeys());
-  if (!apiKeys.length) {
-    throw new Error('Gemini image generation is skipped because all configured keys have a cached zero quota.');
-  }
-  const { value } = await runGeminiWithFallback({
-    models: [IMAGE_MODEL],
-    apiKeys,
-    maxRetries: Math.min(3, apiKeys.length - 1),
-    invoke: async ({ apiKey }) => {
-      try {
-        const client = new GoogleGenAI({
-          apiKey,
-          httpOptions: { timeout: 20000, retryOptions: { attempts: 1 } },
-        });
-        const response = await client.models.generateContent({
-          model: IMAGE_MODEL,
-          contents: prompt,
-          config: {
-            responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: { aspectRatio: '9:16', imageSize: '1K' },
-          },
-        });
-        const imagePart = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data);
-        if (!imagePart?.inlineData?.data) throw new Error('Gemini image model returned no image data.');
-        return Buffer.from(imagePart.inlineData.data, 'base64');
-      } catch (error) {
-        imageQuotaCache.rememberZeroQuota(apiKey, error);
-        throw error;
-      }
-    },
-  });
-  return { bytes: value };
+function safeLabel(value, fallback, maxLength = 28) {
+  const cleaned = typeof value === 'string'
+    ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/gu, ' ').trim()
+    : '';
+  return (cleaned || fallback).slice(0, maxLength);
 }
 
-function seedFor(index) {
-  return (index + 1) * 2654435761 >>> 0;
-}
-
-function createGradientFrame(index) {
-  const canvas = createCanvas(CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
-  const context = canvas.getContext('2d');
-  const [base, mid, light] = PALETTES[index % PALETTES.length];
+function drawBackground(context, palette, timeSeconds) {
   const background = context.createLinearGradient(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
-  background.addColorStop(0, base);
-  background.addColorStop(0.58, mid);
+  background.addColorStop(0, palette.base);
+  background.addColorStop(0.55, palette.mid);
   background.addColorStop(1, '#05070c');
   context.fillStyle = background;
   context.fillRect(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
 
+  const pulse = 0.96 + Math.sin(timeSeconds * 1.15) * 0.04;
   const glow = context.createRadialGradient(
-    CINEMATIC_FRAME_WIDTH * 0.68,
-    CINEMATIC_FRAME_HEIGHT * 0.32,
-    4,
-    CINEMATIC_FRAME_WIDTH * 0.68,
-    CINEMATIC_FRAME_HEIGHT * 0.32,
-    CINEMATIC_FRAME_WIDTH * 0.72,
+    CINEMATIC_FRAME_WIDTH * 0.5,
+    CINEMATIC_FRAME_HEIGHT * 0.4,
+    8,
+    CINEMATIC_FRAME_WIDTH * 0.5,
+    CINEMATIC_FRAME_HEIGHT * 0.4,
+    CINEMATIC_FRAME_HEIGHT * pulse,
   );
-  glow.addColorStop(0, `${light}55`);
-  glow.addColorStop(1, `${light}00`);
+  glow.addColorStop(0, `${palette.accent}38`);
+  glow.addColorStop(0.55, `${palette.cool}16`);
+  glow.addColorStop(1, '#05070c00');
   context.fillStyle = glow;
   context.fillRect(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
 
-  let seed = seedFor(index);
-  for (let particle = 0; particle < 1800; particle += 1) {
-    seed = (1664525 * seed + 1013904223) >>> 0;
-    const x = seed % CINEMATIC_FRAME_WIDTH;
-    seed = (1664525 * seed + 1013904223) >>> 0;
-    const y = seed % CINEMATIC_FRAME_HEIGHT;
-    const alpha = (seed % 12) / 100;
-    context.fillStyle = `rgba(255,230,190,${alpha})`;
-    context.fillRect(x, y, 1, 1);
-  }
-  return canvas.toBuffer('image/jpeg', 82);
+  const floorY = CINEMATIC_FRAME_HEIGHT * 0.76;
+  const floor = context.createLinearGradient(0, floorY, 0, CINEMATIC_FRAME_HEIGHT);
+  floor.addColorStop(0, '#10192500');
+  floor.addColorStop(1, '#020409cc');
+  context.fillStyle = floor;
+  context.fillRect(0, floorY, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT - floorY);
 }
 
-async function writeImageKeyframe(outputPath, bytes, index) {
-  const image = await loadImage(bytes);
-  const canvas = createCanvas(CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
-  const context = canvas.getContext('2d');
-  const scale = Math.max(CINEMATIC_FRAME_WIDTH / image.width, CINEMATIC_FRAME_HEIGHT / image.height);
-  const drawWidth = image.width * scale;
-  const drawHeight = image.height * scale;
-  context.drawImage(
-    image,
-    (CINEMATIC_FRAME_WIDTH - drawWidth) / 2,
-    (CINEMATIC_FRAME_HEIGHT - drawHeight) / 2,
-    drawWidth,
-    drawHeight,
+function drawVignette(context) {
+  const vignette = context.createRadialGradient(
+    CINEMATIC_FRAME_WIDTH / 2,
+    CINEMATIC_FRAME_HEIGHT / 2,
+    CINEMATIC_FRAME_HEIGHT * 0.16,
+    CINEMATIC_FRAME_WIDTH / 2,
+    CINEMATIC_FRAME_HEIGHT / 2,
+    CINEMATIC_FRAME_HEIGHT * 0.78,
   );
-  drawScenePolish(context, index, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
-  await writeFile(outputPath, canvas.toBuffer('image/jpeg', 84));
-}
-
-function drawScenePolish(context, index, width, height) {
-  const vignette = context.createRadialGradient(width / 2, height / 2, height * 0.14, width / 2, height / 2, height * 0.73);
   vignette.addColorStop(0, 'rgba(0,0,0,0)');
   vignette.addColorStop(0.72, 'rgba(0,0,0,0.12)');
-  vignette.addColorStop(1, 'rgba(0,0,0,0.68)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.7)');
   context.fillStyle = vignette;
-  context.fillRect(0, 0, width, height);
+  context.fillRect(0, 0, CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
+}
 
-  const topBottom = context.createLinearGradient(0, 0, 0, height);
-  topBottom.addColorStop(0, 'rgba(0,0,0,0.46)');
-  topBottom.addColorStop(0.22, 'rgba(0,0,0,0)');
-  topBottom.addColorStop(0.72, 'rgba(0,0,0,0)');
-  topBottom.addColorStop(1, 'rgba(0,0,0,0.6)');
-  context.fillStyle = topBottom;
-  context.fillRect(0, 0, width, height);
-
-  let seed = seedFor(index + 11);
-  for (let particle = 0; particle < 34; particle += 1) {
-    seed = (1664525 * seed + 1013904223) >>> 0;
-    const x = seed % width;
-    seed = (1664525 * seed + 1013904223) >>> 0;
-    const y = seed % height;
-    const radius = 0.6 + (seed % 18) / 10;
-    context.globalAlpha = 0.12 + (seed % 12) / 100;
-    context.shadowColor = '#f4c98a';
-    context.shadowBlur = 7;
-    context.fillStyle = '#f4c98a';
+function drawDust(context, sceneIndex, timeSeconds, palette) {
+  for (let particle = 0; particle < 22; particle += 1) {
+    const baseX = (particle * 173 + sceneIndex * 67) % CINEMATIC_FRAME_WIDTH;
+    const baseY = (particle * 317 + sceneIndex * 109) % CINEMATIC_FRAME_HEIGHT;
+    const x = baseX + Math.sin(timeSeconds * 0.4 + particle) * 14;
+    const y = (baseY - timeSeconds * (10 + particle % 5) + CINEMATIC_FRAME_HEIGHT * 4)
+      % CINEMATIC_FRAME_HEIGHT;
+    const radius = particle % 5 === 0 ? 2.2 : 1.2;
+    context.globalAlpha = 0.18 + ((particle * 7) % 8) / 40;
+    context.fillStyle = particle % 4 === 0 ? palette.cool : palette.accent;
     context.beginPath();
     context.arc(x, y, radius, 0, Math.PI * 2);
     context.fill();
   }
   context.globalAlpha = 1;
-  context.shadowBlur = 0;
 }
 
-function createScenePolish(index) {
-  const canvas = createCanvas(WIDTH, HEIGHT);
-  drawScenePolish(canvas.getContext('2d'), index, WIDTH, HEIGHT);
-  return canvas.toBuffer('image/png');
+function drawArchStage(context, palette) {
+  const width = CINEMATIC_FRAME_WIDTH;
+  const height = CINEMATIC_FRAME_HEIGHT;
+  context.save();
+  context.strokeStyle = `${palette.accent}44`;
+  context.lineWidth = 16;
+  context.beginPath();
+  context.moveTo(width * 0.14, height * 0.75);
+  context.lineTo(width * 0.14, height * 0.41);
+  context.quadraticCurveTo(width * 0.5, height * 0.12, width * 0.86, height * 0.41);
+  context.lineTo(width * 0.86, height * 0.75);
+  context.stroke();
+
+  const pillar = context.createLinearGradient(0, height * 0.38, 0, height * 0.76);
+  pillar.addColorStop(0, `${palette.accent}55`);
+  pillar.addColorStop(1, '#080d16');
+  context.fillStyle = pillar;
+  context.fillRect(width * 0.1, height * 0.4, width * 0.055, height * 0.37);
+  context.fillRect(width * 0.845, height * 0.4, width * 0.055, height * 0.37);
+  context.fillStyle = `${palette.accent}35`;
+  context.fillRect(width * 0.07, height * 0.4, width * 0.12, 14);
+  context.fillRect(width * 0.81, height * 0.4, width * 0.12, 14);
+
+  const floorY = height * 0.76;
+  context.strokeStyle = `${palette.cool}20`;
+  context.lineWidth = 2;
+  for (let line = 0; line < 6; line += 1) {
+    const y = floorY + line * 38;
+    context.beginPath();
+    context.moveTo(width * 0.12, y);
+    context.lineTo(width * 0.88, y);
+    context.stroke();
+  }
+  context.restore();
+}
+
+function drawAura(context, x, y, timeSeconds, palette) {
+  const pulse = Math.sin(timeSeconds * 1.9);
+  context.save();
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 26;
+  context.strokeStyle = `${palette.accent}55`;
+  context.lineWidth = 5;
+  for (let ring = 0; ring < 3; ring += 1) {
+    const radius = 145 + ring * 38 + pulse * (8 + ring * 2);
+    context.beginPath();
+    context.ellipse(x, y, radius, radius * 1.28, 0, 0, Math.PI * 2);
+    context.stroke();
+  }
+  context.restore();
+}
+
+function drawHeroSilhouette(context, scene, timeSeconds, palette) {
+  const width = CINEMATIC_FRAME_WIDTH;
+  const height = CINEMATIC_FRAME_HEIGHT;
+  drawArchStage(context, palette);
+  const centerX = width / 2;
+  const breath = Math.sin(timeSeconds * 1.7) * 8;
+  const headY = height * 0.43 - breath;
+  drawAura(context, centerX, height * 0.5, timeSeconds, palette);
+
+  context.save();
+  context.fillStyle = '#05070a';
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 24;
+  context.beginPath();
+  context.arc(centerX, headY, 52, 0, Math.PI * 2);
+  context.fill();
+  context.fillRect(centerX - 27, headY + 38, 54, 72);
+  context.beginPath();
+  context.moveTo(centerX - 28, headY + 82);
+  context.quadraticCurveTo(centerX - 135, headY + 88, centerX - 155, headY + 190);
+  context.lineTo(centerX - 112, height * 0.83);
+  context.lineTo(centerX + 112, height * 0.83);
+  context.lineTo(centerX + 155, headY + 190);
+  context.quadraticCurveTo(centerX + 132, headY + 88, centerX + 28, headY + 82);
+  context.closePath();
+  context.fill();
+
+  const armLift = (0.5 + Math.sin(timeSeconds * 0.85 - 0.8) * 0.5) * 105;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.lineWidth = 44;
+  context.strokeStyle = '#05070a';
+  context.beginPath();
+  context.moveTo(centerX - 104, headY + 116);
+  context.lineTo(centerX - 184, headY + 210);
+  context.lineTo(centerX - 218, headY + 147 - armLift * 0.35);
+  context.moveTo(centerX + 104, headY + 116);
+  context.lineTo(centerX + 186, headY + 204);
+  context.lineTo(centerX + 222, headY + 117 - armLift);
+  context.stroke();
+  context.restore();
+
+  context.fillStyle = `${palette.accent}dd`;
+  context.font = '700 24px Arial';
+  context.textAlign = 'center';
+  context.fillText(safeLabel(scene.subject, 'THE THINKER', 30).toLocaleUpperCase(), centerX, height * 0.88);
+}
+
+function drawPersonIcon(context, x, y, scale, color, timeSeconds) {
+  const bounce = Math.sin(timeSeconds * 2 + x) * 5;
+  context.save();
+  context.translate(x, y + bounce);
+  context.scale(scale, scale);
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(0, -72, 35, 0, Math.PI * 2);
+  context.fill();
+  context.beginPath();
+  context.moveTo(-52, -24);
+  context.quadraticCurveTo(0, -52, 52, -24);
+  context.lineTo(76, 108);
+  context.lineTo(-76, 108);
+  context.closePath();
+  context.fill();
+  context.restore();
+}
+
+function drawSplitComparison(context, scene, timeSeconds, palette) {
+  const width = CINEMATIC_FRAME_WIDTH;
+  const height = CINEMATIC_FRAME_HEIGHT;
+  const midpoint = width / 2;
+  context.save();
+  context.fillStyle = '#492c33aa';
+  context.fillRect(0, height * 0.22, midpoint, height * 0.61);
+  context.fillStyle = '#1d4c50aa';
+  context.fillRect(midpoint, height * 0.22, midpoint, height * 0.61);
+  context.fillStyle = `${palette.accent}17`;
+  context.fillRect(0, height * 0.22, midpoint, height * 0.61);
+  context.fillStyle = `${palette.cool}17`;
+  context.fillRect(midpoint, height * 0.22, midpoint, height * 0.61);
+
+  const dividerX = midpoint + Math.sin(timeSeconds * 2.2) * 9;
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 24;
+  context.strokeStyle = `${palette.accent}ee`;
+  context.lineWidth = 6;
+  context.beginPath();
+  context.moveTo(dividerX, height * 0.2);
+  context.lineTo(dividerX + Math.sin(timeSeconds * 3) * 7, height * 0.84);
+  context.stroke();
+  context.shadowBlur = 0;
+
+  drawPersonIcon(context, width * 0.25, height * 0.57, 0.85, '#11141a', timeSeconds);
+  drawPersonIcon(context, width * 0.75, height * 0.57, 0.85, '#070c12', timeSeconds + 0.7);
+  context.fillStyle = '#fff2d6';
+  context.textAlign = 'center';
+  context.font = '700 35px Arial';
+  context.fillText(safeLabel(scene.leftLabel, 'USUAL', 16).toLocaleUpperCase(), width * 0.25, height * 0.31);
+  context.fillStyle = '#fff4bd';
+  context.fillText(safeLabel(scene.rightLabel, 'SMART', 16).toLocaleUpperCase(), width * 0.75, height * 0.31);
+  context.font = '700 28px Arial';
+  context.fillStyle = palette.accent;
+  context.fillText('VS', midpoint, height * 0.49);
+  context.restore();
+}
+
+function drawBrain(context, centerX, centerY, timeSeconds, palette) {
+  const scale = 1 + Math.sin(timeSeconds * 2) * 0.025;
+  context.save();
+  context.translate(centerX, centerY);
+  context.scale(scale, scale);
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 28;
+  context.fillStyle = '#12202c';
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 8;
+  context.beginPath();
+  context.moveTo(0, -125);
+  context.bezierCurveTo(-88, -170, -145, -90, -110, -25);
+  context.bezierCurveTo(-163, 28, -105, 117, -42, 105);
+  context.bezierCurveTo(-15, 150, 0, 120, 0, 96);
+  context.bezierCurveTo(0, 120, 15, 150, 42, 105);
+  context.bezierCurveTo(105, 117, 163, 28, 110, -25);
+  context.bezierCurveTo(145, -90, 88, -170, 0, -125);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.shadowBlur = 0;
+  context.strokeStyle = `${palette.cool}dd`;
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(0, -112);
+  context.bezierCurveTo(-30, -60, 28, -20, 0, 18);
+  context.bezierCurveTo(-25, 45, 28, 66, 0, 105);
+  context.stroke();
+  context.restore();
+}
+
+function drawClock(context, centerX, centerY, timeSeconds, palette) {
+  const radius = 118 + Math.sin(timeSeconds * 1.8) * 5;
+  context.save();
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 26;
+  context.fillStyle = '#131b24';
+  context.strokeStyle = palette.accent;
+  context.lineWidth = 12;
+  context.beginPath();
+  context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+  context.fill();
+  context.stroke();
+  context.shadowBlur = 0;
+  context.strokeStyle = '#fff1c8';
+  context.lineWidth = 7;
+  for (let tick = 0; tick < 12; tick += 1) {
+    const angle = (tick / 12) * Math.PI * 2;
+    context.beginPath();
+    context.moveTo(centerX + Math.cos(angle) * (radius - 19), centerY + Math.sin(angle) * (radius - 19));
+    context.lineTo(centerX + Math.cos(angle) * (radius - 7), centerY + Math.sin(angle) * (radius - 7));
+    context.stroke();
+  }
+  const handAngle = timeSeconds * 0.8;
+  context.lineWidth = 8;
+  context.beginPath();
+  context.moveTo(centerX, centerY);
+  context.lineTo(centerX + Math.cos(handAngle) * 68, centerY + Math.sin(handAngle) * 68);
+  context.moveTo(centerX, centerY);
+  context.lineTo(centerX + Math.cos(handAngle * 0.22 - 1) * 44, centerY + Math.sin(handAngle * 0.22 - 1) * 44);
+  context.stroke();
+  context.restore();
+}
+
+function drawBalance(context, centerX, centerY, timeSeconds, palette) {
+  const sway = Math.sin(timeSeconds * 1.2) * 0.08;
+  context.save();
+  context.translate(centerX, centerY);
+  context.rotate(sway);
+  context.strokeStyle = palette.accent;
+  context.fillStyle = '#111923';
+  context.lineWidth = 10;
+  context.shadowColor = palette.accent;
+  context.shadowBlur = 20;
+  context.beginPath();
+  context.moveTo(0, -135);
+  context.lineTo(0, 110);
+  context.moveTo(-120, -85);
+  context.lineTo(120, -85);
+  context.stroke();
+  context.beginPath();
+  context.moveTo(-74, -85);
+  context.lineTo(-108, 6);
+  context.lineTo(-40, 6);
+  context.closePath();
+  context.moveTo(74, -85);
+  context.lineTo(40, 6);
+  context.lineTo(108, 6);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.fillStyle = palette.accent;
+  context.beginPath();
+  context.moveTo(-40, 110);
+  context.lineTo(40, 110);
+  context.lineTo(0, 48);
+  context.closePath();
+  context.fill();
+  context.restore();
+}
+
+function drawNeuralNodes(context, centerX, centerY, timeSeconds, palette) {
+  const nodes = 9;
+  context.save();
+  context.strokeStyle = `${palette.cool}88`;
+  context.lineWidth = 3;
+  for (let index = 0; index < nodes; index += 1) {
+    const angle = (index / nodes) * Math.PI * 2 + timeSeconds * 0.18;
+    const radius = 198 + Math.sin(timeSeconds * 1.3 + index) * 8;
+    const x = centerX + Math.cos(angle) * radius;
+    const y = centerY + Math.sin(angle) * radius * 0.85;
+    context.beginPath();
+    context.moveTo(centerX, centerY);
+    context.lineTo(x, y);
+    context.stroke();
+    context.fillStyle = index % 2 ? palette.accent : palette.cool;
+    context.beginPath();
+    context.arc(x, y, 7 + (index % 3), 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawMindSpotlight(context, scene, timeSeconds, palette) {
+  const centerX = CINEMATIC_FRAME_WIDTH / 2;
+  const centerY = CINEMATIC_FRAME_HEIGHT * 0.49;
+  const prop = safeLabel(scene.prop, 'neural core', 40).toLocaleLowerCase();
+  const rays = 20;
+  context.save();
+  context.translate(centerX, centerY);
+  context.rotate(timeSeconds * 0.035);
+  for (let index = 0; index < rays; index += 1) {
+    const angle = (index / rays) * Math.PI * 2;
+    context.strokeStyle = index % 2 ? `${palette.cool}16` : `${palette.accent}23`;
+    context.lineWidth = index % 3 === 0 ? 4 : 2;
+    context.beginPath();
+    context.moveTo(Math.cos(angle) * 145, Math.sin(angle) * 145);
+    context.lineTo(Math.cos(angle) * 310, Math.sin(angle) * 310);
+    context.stroke();
+  }
+  context.restore();
+
+  if (/clock|time|watch|ghadi|ghari/.test(prop)) {
+    drawClock(context, centerX, centerY, timeSeconds, palette);
+  } else if (/scale|balance|weigh|tarazu/.test(prop)) {
+    drawBalance(context, centerX, centerY, timeSeconds, palette);
+  } else {
+    drawNeuralNodes(context, centerX, centerY, timeSeconds, palette);
+    drawBrain(context, centerX, centerY, timeSeconds, palette);
+  }
+
+  context.fillStyle = '#fff1d2';
+  context.textAlign = 'center';
+  context.font = '700 27px Arial';
+  context.fillText(safeLabel(scene.subject, 'THE BIG IDEA', 32).toLocaleUpperCase(), centerX, CINEMATIC_FRAME_HEIGHT * 0.77);
+}
+
+function drawTimelineReveal(context, scene, timeSeconds, durationSeconds, palette) {
+  const width = CINEMATIC_FRAME_WIDTH;
+  const height = CINEMATIC_FRAME_HEIGHT;
+  const labels = Array.isArray(scene.steps) && scene.steps.length
+    ? scene.steps.slice(0, 4)
+    : ['NOTICE', 'CONNECT', 'UNDERSTAND', 'REVEAL'];
+  while (labels.length < 4) labels.push(`STEP ${labels.length + 1}`);
+  const progress = Math.max(0, Math.min(0.999, timeSeconds / durationSeconds));
+  const activeStep = Math.floor(progress * 4);
+  const firstY = height * 0.32;
+  const cardHeight = 108;
+  const gap = 37;
+
+  context.save();
+  context.strokeStyle = `${palette.cool}77`;
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(width * 0.2, firstY + 20);
+  context.lineTo(width * 0.2, firstY + 3 * (cardHeight + gap) + cardHeight - 20);
+  context.stroke();
+
+  for (let index = 0; index < 4; index += 1) {
+    const y = firstY + index * (cardHeight + gap);
+    const active = index <= activeStep;
+    context.shadowColor = active ? palette.accent : '#00000000';
+    context.shadowBlur = active ? 21 : 0;
+    context.fillStyle = active ? '#26313b' : '#121923';
+    context.strokeStyle = active ? palette.accent : '#71809666';
+    context.lineWidth = active ? 4 : 2;
+    context.beginPath();
+    context.roundRect(width * 0.16, y, width * 0.68, cardHeight, 20);
+    context.fill();
+    context.stroke();
+    context.shadowBlur = 0;
+    context.fillStyle = active ? palette.accent : '#85909a';
+    context.beginPath();
+    context.arc(width * 0.2, y + cardHeight / 2, 28, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#071019';
+    context.font = '700 22px Arial';
+    context.textAlign = 'center';
+    context.fillText(String(index + 1), width * 0.2, y + cardHeight / 2 + 8);
+    context.fillStyle = active ? '#fff1d2' : '#a9b0b8';
+    context.textAlign = 'left';
+    context.font = '700 28px Arial';
+    context.fillText(safeLabel(labels[index], `STEP ${index + 1}`, 22).toLocaleUpperCase(), width * 0.29, y + cardHeight / 2 + 10);
+  }
+  context.restore();
+}
+
+export function renderVectorSceneFrame(scene, sceneIndex, timeSeconds, durationSeconds) {
+  if (!scene || !SCENE_TYPE_SET.has(scene.sceneType)) {
+    throw new Error('Vector scene type must be one of the supported storyboard types.');
+  }
+  if (!Number.isInteger(sceneIndex) || sceneIndex < 0) {
+    throw new Error('Vector scene index must be a non-negative integer.');
+  }
+  if (!Number.isFinite(timeSeconds) || timeSeconds < 0 || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    throw new Error('Vector scene time and duration must be valid positive values.');
+  }
+  const canvas = createCanvas(CINEMATIC_FRAME_WIDTH, CINEMATIC_FRAME_HEIGHT);
+  const context = canvas.getContext('2d');
+  const palette = PALETTES[sceneIndex % PALETTES.length];
+  drawBackground(context, palette, timeSeconds);
+
+  if (scene.sceneType === 'hero_silhouette') {
+    drawHeroSilhouette(context, scene, timeSeconds, palette);
+  } else if (scene.sceneType === 'split_comparison') {
+    drawSplitComparison(context, scene, timeSeconds, palette);
+  } else if (scene.sceneType === 'mind_spotlight') {
+    drawMindSpotlight(context, scene, timeSeconds, palette);
+  } else {
+    drawTimelineReveal(context, scene, timeSeconds, durationSeconds, palette);
+  }
+
+  drawDust(context, sceneIndex, timeSeconds, palette);
+  drawVignette(context);
+  return canvas.toBuffer('image/jpeg', 82);
+}
+
+export async function createVectorSceneFrames({
+  scene,
+  sceneIndex,
+  durationSeconds,
+  workDirectory,
+  frameRate = CINEMATIC_FRAME_RATE,
+}) {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    throw new Error('Vector scene duration must be a positive finite number.');
+  }
+  if (!Number.isInteger(frameRate) || frameRate < 1 || frameRate > 24) {
+    throw new Error('Vector scene frame rate must be an integer between 1 and 24.');
+  }
+  await mkdir(workDirectory, { recursive: true });
+  const frameCount = Math.max(1, Math.ceil(durationSeconds * frameRate));
+  const pattern = path.join(workDirectory, `vector-scene-${sceneIndex}-%06d.jpg`);
+  for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
+    const timeSeconds = frameIndex / frameRate;
+    const framePath = path.join(
+      workDirectory,
+      `vector-scene-${sceneIndex}-${String(frameIndex).padStart(6, '0')}.jpg`,
+    );
+    await writeFile(
+      framePath,
+      renderVectorSceneFrame(scene, sceneIndex, timeSeconds, durationSeconds),
+    );
+  }
+  return { mediaPath: pattern, mediaType: 'frames', frameRate };
 }
 
 function splitCaptionBeats(subtitleBeats) {
@@ -373,224 +776,33 @@ export function createAssSubtitleContent(cues, sceneStart = 0, sceneEnd = Number
   ].join('\n');
 }
 
-function createStockQuery(visualBeat) {
-  return visualBeat.replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 100);
-}
-
-function formatStockError(error) {
-  let message = error instanceof Error ? error.message : 'Unknown stock-provider error.';
-  for (const apiKey of [process.env.PEXELS_API_KEY, process.env.PIXABAY_API_KEY]) {
-    if (apiKey?.trim()) message = message.replaceAll(apiKey.trim(), '[redacted]');
-  }
-  return message.replace(/(https?:\/\/[^\s?]+)\?[^\s]*/g, '$1?[redacted]');
-}
-
-async function downloadStockAsset(url, targetPath, allowedDomain) {
-  const parsedUrl = new URL(url);
-  if (
-    parsedUrl.protocol !== 'https:' ||
-    (parsedUrl.hostname !== allowedDomain && !parsedUrl.hostname.endsWith(`.${allowedDomain}`))
-  ) {
-    throw new Error('Stock provider returned an unsupported asset URL.');
-  }
-  const response = await fetch(parsedUrl, { signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw new Error(`Stock asset download returned HTTP ${response.status}.`);
-  const contentLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_STOCK_ASSET_BYTES) {
-    console.warn('[visuals] Skipping a stock asset larger than the per-scene 20 MB limit.');
-    return null;
-  }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Stock provider returned an empty asset response.');
-  const chunks = [];
-  let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    totalBytes += value.byteLength;
-    if (totalBytes > MAX_STOCK_ASSET_BYTES) {
-      await reader.cancel();
-      console.warn('[visuals] Skipping a stock asset larger than the per-scene 20 MB limit.');
-      return null;
-    }
-    chunks.push(Buffer.from(value));
-  }
-  if (!totalBytes) throw new Error('Stock provider returned an empty asset response.');
-  await writeFile(targetPath, Buffer.concat(chunks, totalBytes));
-  return targetPath;
-}
-
-async function fetchPexelsVideo(query, workDirectory, index) {
-  const apiKey = process.env.PEXELS_API_KEY?.trim();
-  if (!apiKey || !query) return null;
-  try {
-    const searchResponse = await fetch(
-      `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=1`,
-      { headers: { Authorization: apiKey }, signal: AbortSignal.timeout(8000) },
-    );
-    if (!searchResponse.ok) throw new Error(`Pexels returned HTTP ${searchResponse.status}.`);
-    const search = await searchResponse.json();
-    const videoFile = search.videos?.[0]?.video_files
-      ?.filter((file) => file.file_type === 'video/mp4' && file.width && file.height > file.width && file.width <= 1080)
-      .sort((left, right) => right.width - left.width)[0];
-    if (!videoFile?.link) return null;
-    const targetPath = path.join(workDirectory, `stock-video-${index}-${randomUUID()}.mp4`);
-    return await downloadStockAsset(videoFile.link, targetPath, 'pexels.com');
-  } catch (error) {
-    console.warn(`[visuals] Pexels video fallback failed: ${formatStockError(error)}`);
-    return null;
-  }
-}
-
-async function fetchPixabayVideo(query, workDirectory, index) {
-  const apiKey = process.env.PIXABAY_API_KEY?.trim();
-  if (!apiKey || !query) return null;
-  try {
-    const searchUrl = new URL('https://pixabay.com/api/videos/');
-    searchUrl.searchParams.set('key', apiKey);
-    searchUrl.searchParams.set('q', query);
-    searchUrl.searchParams.set('orientation', 'vertical');
-    searchUrl.searchParams.set('per_page', '1');
-    const searchResponse = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
-    if (!searchResponse.ok) throw new Error(`Pixabay returned HTTP ${searchResponse.status}.`);
-    const search = await searchResponse.json();
-    const videoFile = Object.values(search.hits?.[0]?.videos ?? {})
-      .filter((file) => file.url && file.width && file.height > file.width && file.width <= 1080)
-      .sort((left, right) => right.width - left.width)[0];
-    if (!videoFile?.url) return null;
-    const targetPath = path.join(workDirectory, `stock-video-${index}-${randomUUID()}.mp4`);
-    return await downloadStockAsset(videoFile.url, targetPath, 'pixabay.com');
-  } catch (error) {
-    console.warn(`[visuals] Pixabay video fallback failed: ${formatStockError(error)}`);
-    return null;
-  }
-}
-
-async function fetchPexelsPhoto(query, workDirectory, index) {
-  const apiKey = process.env.PEXELS_API_KEY?.trim();
-  if (!apiKey || !query) return null;
-  try {
-    const searchUrl = new URL('https://api.pexels.com/v1/search');
-    searchUrl.searchParams.set('query', query);
-    searchUrl.searchParams.set('orientation', 'portrait');
-    searchUrl.searchParams.set('per_page', '1');
-    const searchResponse = await fetch(searchUrl, {
-      headers: { Authorization: apiKey },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!searchResponse.ok) throw new Error(`Pexels returned HTTP ${searchResponse.status}.`);
-    const search = await searchResponse.json();
-    const photo = search.photos?.find((item) => item.height > item.width && item.src?.portrait);
-    if (!photo?.src?.portrait) return null;
-    const targetPath = path.join(workDirectory, `stock-photo-${index}-${randomUUID()}.jpg`);
-    return await downloadStockAsset(photo.src.portrait, targetPath, 'pexels.com');
-  } catch (error) {
-    console.warn(`[visuals] Pexels photo fallback failed: ${formatStockError(error)}`);
-    return null;
-  }
-}
-
-async function fetchPixabayPhoto(query, workDirectory, index) {
-  const apiKey = process.env.PIXABAY_API_KEY?.trim();
-  if (!apiKey || !query) return null;
-  try {
-    const searchUrl = new URL('https://pixabay.com/api/');
-    searchUrl.searchParams.set('key', apiKey);
-    searchUrl.searchParams.set('q', query);
-    searchUrl.searchParams.set('image_type', 'photo');
-    searchUrl.searchParams.set('orientation', 'vertical');
-    searchUrl.searchParams.set('per_page', '1');
-    searchUrl.searchParams.set('safesearch', 'true');
-    const searchResponse = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
-    if (!searchResponse.ok) throw new Error(`Pixabay returned HTTP ${searchResponse.status}.`);
-    const search = await searchResponse.json();
-    const photo = search.hits?.find((item) => item.imageHeight > item.imageWidth && item.largeImageURL);
-    if (!photo?.largeImageURL) return null;
-    const targetPath = path.join(workDirectory, `stock-photo-${index}-${randomUUID()}.jpg`);
-    return await downloadStockAsset(photo.largeImageURL, targetPath, 'pixabay.com');
-  } catch (error) {
-    console.warn(`[visuals] Pixabay photo fallback failed: ${formatStockError(error)}`);
-    return null;
-  }
-}
-
-async function fetchStockVisual(visualBeat, workDirectory, index) {
-  const query = createStockQuery(visualBeat);
-  const providers = [
-    () => fetchPexelsVideo(query, workDirectory, index),
-    () => fetchPixabayVideo(query, workDirectory, index),
-    () => fetchPexelsPhoto(query, workDirectory, index),
-    () => fetchPixabayPhoto(query, workDirectory, index),
-  ];
-  for (const fetchVisual of providers) {
-    const mediaPath = await fetchVisual();
-    if (!mediaPath) continue;
-    const mediaType = path.extname(mediaPath).toLowerCase() === '.mp4' ? 'video' : 'image';
-    return { mediaPath, mediaType };
-  }
-  return null;
-}
-
-export async function createCinematicVisuals({ script, durationSeconds, subtitleBeats, visualMood, workDirectory }) {
+export async function createCinematicVisuals({
+  script,
+  durationSeconds,
+  subtitleBeats,
+  visualMood,
+  workDirectory,
+}) {
   await mkdir(workDirectory, { recursive: true });
-  const scenes = await planCinematicScenes({ script, durationSeconds, visualMood });
-  let imageGenerationUnavailable = false;
-  const mediaScenes = [];
-
-  for (const [index, scene] of scenes.entries()) {
-    const mediaPath = path.join(workDirectory, `scene-${index}-${randomUUID()}.jpg`);
-    if (!imageGenerationUnavailable) {
-      try {
-        const image = await generateImage(scene.prompt);
-        if (image.bytes.length > 15 * 1024 * 1024) {
-          throw new Error('AI image generation returned an image larger than the 15 MB per-scene limit.');
-        }
-        await writeImageKeyframe(mediaPath, image.bytes, index);
-        mediaScenes.push({ ...scene, mediaPath, mediaType: 'image', cameraMotion: true });
-        global.gc?.();
-        continue;
-      } catch (error) {
-        imageGenerationUnavailable = true;
-        console.warn(`[visuals] AI image generation unavailable; switching to stock visuals: ${error.message}`);
-      }
-    }
-
-    const stockVisual = await fetchStockVisual(scene.visualBeat, workDirectory, index);
-    if (stockVisual?.mediaType === 'video') {
-      mediaScenes.push({ ...scene, ...stockVisual });
-      global.gc?.();
-      continue;
-    }
-    if (stockVisual?.mediaType === 'image') {
-      const stockFramePath = path.join(workDirectory, `stock-frame-${index}-${randomUUID()}.jpg`);
-      await writeImageKeyframe(stockFramePath, await readFile(stockVisual.mediaPath), index);
-      mediaScenes.push({ ...scene, mediaPath: stockFramePath, mediaType: 'image', cameraMotion: true });
-      global.gc?.();
-      continue;
-    }
-
-    const fallbackPath = path.join(workDirectory, `gradient-${index}-${randomUUID()}.jpg`);
-    await writeImageKeyframe(fallbackPath, createGradientFrame(index), index);
-    mediaScenes.push({ ...scene, mediaPath: fallbackPath, mediaType: 'image' });
+  const storyScenes = await planCinematicScenes({ script, durationSeconds, visualMood });
+  const scenes = [];
+  for (const [sceneIndex, scene] of storyScenes.entries()) {
+    const rendered = await createVectorSceneFrames({
+      scene,
+      sceneIndex,
+      durationSeconds: scene.end - scene.start,
+      workDirectory,
+    });
+    scenes.push({
+      ...scene,
+      ...rendered,
+      cameraMotion: true,
+    });
     global.gc?.();
   }
-
-  const polishedScenes = [];
-  for (const [index, scene] of mediaScenes.entries()) {
-    if (scene.mediaType === 'image') {
-      polishedScenes.push(scene);
-      continue;
-    }
-    const polishPath = path.join(workDirectory, `polish-${index}-${randomUUID()}.png`);
-    await writeFile(polishPath, createScenePolish(index));
-    polishedScenes.push({ ...scene, polishPath });
-  }
-
-  const captionCues = splitCaptionBeats(subtitleBeats);
-
   return {
-    scenes: polishedScenes,
-    captions: { cues: captionCues },
+    scenes,
+    captions: { cues: splitCaptionBeats(subtitleBeats) },
   };
 }
 

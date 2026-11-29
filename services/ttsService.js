@@ -9,7 +9,11 @@ import { promisify } from 'node:util';
 import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { sanitizeSpokenText } from './geminiService.js';
-import { getGeminiErrorStatus, runGeminiWithFallback } from './geminiApiKeys.js';
+import {
+  getGeminiErrorStatus,
+  removeUndefinedConfigValues,
+  runGeminiWithFallback,
+} from './geminiApiKeys.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
@@ -87,7 +91,7 @@ export async function generateVoiceover(text, outputPath) {
             retryOptions: { attempts: 1 },
           },
         });
-        return client.models.generateContent({
+        return client.models.generateContent(removeUndefinedConfigValues({
           model,
           contents: [{
             parts: [{
@@ -104,7 +108,7 @@ export async function generateVoiceover(text, outputPath) {
               },
             },
           },
-        });
+        }));
       },
     }));
   } catch (error) {
