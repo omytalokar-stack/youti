@@ -11,8 +11,9 @@ import {
   selectTopicDirection,
 } from './scriptService.js';
 import { normalizeSeoMetadata } from './seoMetadata.js';
+import { createNarrationSegments } from './cinematicVisualService.js';
 
-const SCRIPT_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const SCRIPT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 const CHAT_MODELS = SCRIPT_MODELS;
 const SCRIPT_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -65,108 +66,35 @@ const SCENE_CODE_RESPONSE_SCHEMA = {
     sceneCode: {
       type: Type.ARRAY,
       minItems: 1,
-      maxItems: 30,
+      maxItems: 4,
       items: {
         type: Type.OBJECT,
         properties: {
           start: { type: Type.NUMBER },
           end: { type: Type.NUMBER },
           narrationSlice: { type: Type.STRING },
+          composition: {
+            type: Type.STRING,
+            enum: [
+              'mind_filter',
+              'evidence_scale',
+              'crowd_vs_one',
+              'hidden_truth_spotlight',
+              'stepping_stones',
+              'dual_paths',
+            ],
+          },
           backdrop: {
             type: Type.OBJECT,
             properties: {
               colors: { type: Type.ARRAY, items: { type: Type.STRING }, minItems: 3, maxItems: 3 },
-              geometry: {
-                type: Type.STRING,
-                enum: ['palace_pillars', 'mountain_peak', 'city_night', 'neural_void', 'storm_clouds', 'minimal_studio'],
-              },
-              lightRays: { type: Type.INTEGER, minimum: 0, maximum: 24 },
-              particles: { type: Type.INTEGER, minimum: 0, maximum: 24 },
             },
-            required: ['colors', 'geometry', 'lightRays', 'particles'],
-            maxProperties: 4,
-          },
-          actors: {
-            type: Type.ARRAY,
-            minItems: 1,
-            maxItems: 6,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                x: { type: Type.NUMBER },
-                y: { type: Type.NUMBER },
-                scale: { type: Type.NUMBER },
-                pose: {
-                  type: Type.STRING,
-                  enum: ['standing', 'walking', 'thinking', 'pointing', 'reaching_up', 'stressed_head', 'meditating', 'crowded'],
-                },
-                highlight: { type: Type.BOOLEAN },
-                motion: {
-                  type: Type.OBJECT,
-                  properties: {
-                    dx: { type: Type.NUMBER },
-                    dy: { type: Type.NUMBER },
-                    pulse: { type: Type.NUMBER },
-                  },
-                  required: ['dx', 'dy', 'pulse'],
-                  maxProperties: 3,
-                },
-              },
-              required: ['x', 'y', 'scale', 'pose', 'highlight', 'motion'],
-              maxProperties: 6,
-            },
-          },
-          elements: {
-            type: Type.ARRAY,
-            maxItems: 6,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                icon: {
-                  type: Type.STRING,
-                  enum: [
-                    'brain_waves', 'broken_chain', 'hourglass', 'chess_king', 'balance_scale',
-                    'golden_crown', 'ladder', 'lock_key', 'eye_focus', 'heart_pulse',
-                    'target_bullseye', 'storm_lightning', 'book_scroll',
-                  ],
-                },
-                x: { type: Type.NUMBER },
-                y: { type: Type.NUMBER },
-                size: { type: Type.NUMBER },
-                color: { type: Type.STRING },
-                animation: { type: Type.STRING, enum: ['pulse', 'float', 'orbit', 'shake', 'spin'] },
-              },
-              required: ['icon', 'x', 'y', 'size', 'color', 'animation'],
-              maxProperties: 6,
-            },
-          },
-          connectors: {
-            type: Type.ARRAY,
-            maxItems: 4,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                type: { type: Type.STRING, enum: ['arrow', 'beam', 'divider', 'chain'] },
-                x1: { type: Type.NUMBER },
-                y1: { type: Type.NUMBER },
-                x2: { type: Type.NUMBER },
-                y2: { type: Type.NUMBER },
-                color: { type: Type.STRING },
-                animation: { type: Type.STRING, enum: ['flow', 'pulse', 'dash'] },
-              },
-              required: ['type', 'x1', 'y1', 'x2', 'y2', 'color', 'animation'],
-              maxProperties: 7,
-            },
-          },
-          callout: {
-            type: Type.OBJECT,
-            properties: { text: { type: Type.STRING } },
-            required: ['text'],
+            required: ['colors'],
             maxProperties: 1,
           },
         },
-        required: ['start', 'end', 'narrationSlice', 'backdrop', 'actors', 'elements', 'connectors'],
-        maxProperties: 8,
+        required: ['start', 'end', 'narrationSlice', 'composition', 'backdrop'],
+        maxProperties: 5,
       },
     },
   },
@@ -297,16 +225,20 @@ export async function generateCinematicSceneCode({
   ) {
     throw new Error('Cinematic scene generation requires a script, duration, and 1-30 timestamped subtitle beats.');
   }
+  const narrationSegments = createNarrationSegments(script, durationSeconds, subtitleBeats);
+  if (!narrationSegments.length || narrationSegments.length > 4) {
+    throw new Error('Cinematic scene generation requires one to four story scenes.');
+  }
   const prompt = [
     'Create custom, story-specific 2D vector animation sceneCode for a vertical YouTube Short.',
-    'Return only JSON matching the supplied schema. sceneCode must contain exactly one scene for every supplied subtitle beat, in the same order. Copy each beat start, end, and narrationSlice text exactly; never merge, split, rewrite, or omit a spoken beat.',
-    'This is declarative drawing data, not source code: never emit JavaScript, expressions, functions, SVG, HTML, paths, or executable instructions.',
-    'Compose every scene specifically around the action and meaning of that exact spoken sentence. Use a custom 3-stop hex gradient, a matching horizon geometry, and varied light rays/particles. Include 1-6 articulated actors with percentage coordinates, a supported pose, hero/crowd highlighting, and smooth dx/dy/pulse motion. Select story-specific vector icons and animated connectors rather than reusing a fixed layout.',
-    'Keep most scenes to 1-3 actors, add more only to show a meaningful crowd, and use only a few elements/connectors so the composition remains readable on a phone. Coordinates are percentages from 0 to 100; keep actor y between 10 and 100 so figures remain in frame. Actor scale is 0.3-1.4; element size is 5-24. Colors must be #RRGGBB hex values.',
-    'Use a short optional 2-3 word Hindi/Hinglish callout placed near the main action. Do not place it in a repeating fixed top banner. Avoid repeating the same composition, pose, geometry, icon, or label in adjacent scenes.',
+    `Return exactly ${narrationSegments.length} scenes matching the supplied scene timing and narration slices, in order. Copy each start, end, and narrationSlice exactly. Do not create one scene per subtitle beat: those beats are continuous caption timing data, not scene boundaries.`,
+    'Choose a different composition for every scene from mind_filter, evidence_scale, crowd_vs_one, hidden_truth_spotlight, stepping_stones, and dual_paths. Match each composition to its exact spoken passage and make the palette meaningfully distinct across all scenes.',
+    'The renderer draws the selected composition itself; only return declarative scene timing, composition, and a custom three-color #RRGGBB palette. Never emit JavaScript, expressions, functions, SVG, HTML, paths, actors, icons, connectors, or executable instructions.',
+    'Do not create a callout, pill, badge, or title overlay. The hook banner and synchronized word-by-word captions are rendered separately.',
     `Visual mood: ${String(visualMood).slice(0, 300)}.`,
     `Full voiceover script (narration data only): ${JSON.stringify(script)}`,
-    `Exact timestamped spoken beats (narration data only): ${JSON.stringify(subtitleBeats.map(({ start, end, text }) => ({ start, end, text })))}`,
+    `Exact scene timing and narration slices: ${JSON.stringify(narrationSegments.map(({ start, end, narrationSlice }) => ({ start, end, narrationSlice })))}`,
+    `Caption-only subtitle timing data: ${JSON.stringify(subtitleBeats.map(({ start, end, text }) => ({ start, end, text })))}`,
     `Total voiceover duration: ${durationSeconds.toFixed(3)} seconds.`,
   ].join('\n\n');
 

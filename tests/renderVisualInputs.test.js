@@ -23,7 +23,8 @@ test('scene-code generation failures use the keyword-driven fallback instead of 
 
   assert.equal(sceneCode.length, 1);
   assert.equal(sceneCode[0].narrationSlice, script);
-  assert.ok(sceneCode[0].elements.some(({ icon }) => icon === 'hourglass'));
+  assert.equal(sceneCode[0].composition, 'mind_filter');
+  assert.ok(!('callout' in sceneCode[0]));
 });
 
 test('scene clip commands explicitly map the labeled video output', () => {
@@ -133,7 +134,7 @@ test('stock video scenes normalize before the moving crop and preserve the first
 
   assert.match(
     filter,
-    new RegExp(`scale=768:1366:force_original_aspect_ratio=increase,crop=768:1366,fps=${CINEMATIC_FRAME_RATE},crop=720:1280`),
+    new RegExp(`scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=${CINEMATIC_FRAME_RATE},crop=720:1280`),
   );
   assert.match(filter, /\[base\]\[1:v\]overlay/);
   assert.match(filter, /ass=filename='.*captions\.ass'/);

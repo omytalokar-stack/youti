@@ -1,818 +1,819 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
-export const CINEMATIC_FRAME_WIDTH = 768;
-export const CINEMATIC_FRAME_HEIGHT = 1366;
-export const CINEMATIC_FRAME_RATE = 8;
-const FRAME_JPEG_QUALITY = 30;
-const MAX_TEMP_FRAME_BYTES = 5_000_000;
+const FPS = 8;
+const MAX_TEMP_FRAME_BYTES = 5 * 1024 * 1024;
 const MAX_STORY_FRAMES = 192;
-const GEOMETRIES = new Set([
-  'palace_pillars',
-  'mountain_peak',
-  'city_night',
-  'neural_void',
-  'storm_clouds',
-  'minimal_studio',
+const FRAME_QUALITY = 24;
+
+export const CINEMATIC_FRAME_WIDTH = WIDTH;
+export const CINEMATIC_FRAME_HEIGHT = HEIGHT;
+export const CINEMATIC_FRAME_RATE = FPS;
+export const CINEMATIC_MAX_FRAME_BYTES = MAX_TEMP_FRAME_BYTES;
+export const CINEMATIC_COMPOSITIONS = Object.freeze([
+  'mind_filter',
+  'evidence_scale',
+  'crowd_vs_one',
+  'hidden_truth_spotlight',
+  'stepping_stones',
+  'dual_paths',
 ]);
-const POSES = new Set([
-  'standing',
-  'walking',
-  'thinking',
-  'pointing',
-  'reaching_up',
-  'stressed_head',
-  'meditating',
-  'crowded',
-]);
-const ICONS = new Set([
-  'brain_waves',
-  'broken_chain',
-  'hourglass',
-  'chess_king',
-  'balance_scale',
-  'golden_crown',
-  'ladder',
-  'lock_key',
-  'eye_focus',
-  'heart_pulse',
-  'target_bullseye',
-  'storm_lightning',
-  'book_scroll',
-]);
-const ELEMENT_ANIMATIONS = new Set(['pulse', 'float', 'orbit', 'shake', 'spin']);
-const CONNECTOR_TYPES = new Set(['arrow', 'beam', 'divider', 'chain']);
-const CONNECTOR_ANIMATIONS = new Set(['flow', 'pulse', 'dash']);
+
 const FALLBACK_PALETTES = [
-  ['#08121D', '#243B53', '#E5AE69'],
-  ['#100B1B', '#41243B', '#E59467'],
-  ['#071613', '#1D4947', '#DFBD73'],
-  ['#17100B', '#51331E', '#F0B968'],
-  ['#0B1021', '#26345A', '#79C5EE'],
+  ['#081728', '#153D54', '#F3B94F'],
+  ['#101A32', '#482B50', '#F4CB74'],
+  ['#091C2D', '#1A5661', '#FFD475'],
+  ['#101326', '#392B49', '#EFAB65'],
+  ['#0C2033', '#2D5061', '#EFD18A'],
+  ['#11192B', '#294867', '#F5B65D'],
 ];
 
-function isColor(value) {
-  return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
+const COMPOSITION_KEYWORDS = [
+  {
+    composition: 'mind_filter',
+    patterns: [/\b(?:mind|brain|thought|thinking|focus|belief|attention)\b/i, /(?:dimaag|dimag|soch|mann|vichaar|vichar)/i],
+  },
+  {
+    composition: 'evidence_scale',
+    patterns: [/\b(?:evidence|proof|fact|balance|weigh|measure|compare)\b/i, /(?:saboot|pramaan|tathya|tolna|tarazu|sachchai)/i],
+  },
+  {
+    composition: 'crowd_vs_one',
+    patterns: [/\b(?:crowd|alone|everyone|people|society|popular|individual)\b/i, /(?:bheed|akela|akele|log|samaj|sabhi|duniya)/i],
+  },
+  {
+    composition: 'hidden_truth_spotlight',
+    patterns: [/\b(?:hidden|truth|secret|reveal|mask|discover|expose)\b/i, /(?:raaz|sach|chhupa|chupa|parda|asli|khulasa)/i],
+  },
+  {
+    composition: 'stepping_stones',
+    patterns: [/\b(?:progress|step|climb|rise|learn|goal|success|growth)\b/i, /(?:kadam|seekh|safalta|jeet|aage|upar|manzil|badho)/i],
+  },
+  {
+    composition: 'dual_paths',
+    patterns: [/\b(?:choice|choose|decision|option|path|trap|loop|versus|short-term|long-term)\b/i, /(?:chunav|chuno|faisla|raasta|rasta|jaal|phansa|vikalp|raahon)/i],
+  },
+];
+
+const PREFERRED_COMPOSITION_ORDER = [
+  'crowd_vs_one',
+  'mind_filter',
+  'hidden_truth_spotlight',
+  'stepping_stones',
+];
+
+const safeNumber = (value, fallback = 0) => (
+  Number.isFinite(Number(value)) ? Number(value) : fallback
+);
+
+function isValidBeat(beat, durationSeconds) {
+  return beat
+    && typeof beat.text === 'string'
+    && beat.text.trim()
+    && Number.isFinite(Number(beat.start))
+    && Number.isFinite(Number(beat.end))
+    && Number(beat.start) >= 0
+    && Number(beat.end) > Number(beat.start)
+    && Number(beat.end) <= durationSeconds + 0.25;
 }
 
-function closeEnough(first, second, tolerance = 0.03) {
-  return Math.abs(first - second) <= tolerance;
+function getSceneCount(durationSeconds, requestedCount) {
+  if (Number.isInteger(requestedCount) && requestedCount >= 1 && requestedCount <= 4) {
+    return requestedCount;
+  }
+  if (durationSeconds >= 18) return 4;
+  return Math.min(4, Math.max(1, Math.ceil(durationSeconds / 4.5)));
 }
 
-function hasAny(text, pattern) {
-  return pattern.test(text);
+function segmentIndexForTime(time, duration, sceneCount, totalFrames) {
+  for (let index = 0; index < sceneCount; index += 1) {
+    const start = Math.floor((totalFrames * index) / sceneCount) / FPS;
+    const end = index === sceneCount - 1
+      ? duration
+      : Math.floor((totalFrames * (index + 1)) / sceneCount) / FPS;
+    if (time >= start && (time < end || index === sceneCount - 1)) return index;
+  }
+  return sceneCount - 1;
 }
 
-function isValidTimedBeat(beat) {
-  return Number.isFinite(beat?.start) &&
-    Number.isFinite(beat?.end) &&
-    beat.start >= 0 &&
-    beat.end > beat.start &&
-    typeof beat.text === 'string' &&
-    Boolean(beat.text.trim());
-}
+export function createNarrationSegments(
+  script,
+  durationSeconds,
+  subtitleBeats = [],
+  requestedCount,
+) {
+  const cleanScript = String(script || '').replace(/\s+/g, ' ').trim();
+  const duration = Number(durationSeconds);
+  if (!cleanScript || !Number.isFinite(duration) || duration <= 0) return [];
 
-export function createNarrationSegments(script, durationSeconds, subtitleBeats = [], sceneCount) {
-  const words = String(script ?? '').trim().split(/\s+/u).filter(Boolean);
-  if (!words.length || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    throw new Error('Narration scene segmentation requires valid script and duration values.');
+  const words = cleanScript.split(' ');
+  const sceneCount = getSceneCount(duration, requestedCount);
+  if (words.length < sceneCount) {
+    throw new Error(`The script needs at least ${sceneCount} words for ${sceneCount} story scenes`);
   }
 
-  const exactBeatWords = Array.isArray(subtitleBeats)
-    ? subtitleBeats.flatMap((beat) =>
-        typeof beat?.text === 'string' ? beat.text.trim().split(/\s+/u).filter(Boolean) : [],
-      )
+  const totalFrames = Math.ceil(duration * FPS);
+  if (totalFrames > MAX_STORY_FRAMES) {
+    throw new Error(`Cinematic render exceeds the ${MAX_STORY_FRAMES}-frame limit`);
+  }
+
+  const beats = Array.isArray(subtitleBeats)
+    ? subtitleBeats.filter((beat) => isValidBeat(beat, duration))
     : [];
-  const matchingBeatWords = exactBeatWords.join(' ') === words.join(' ');
-  const validBeatTiming = Array.isArray(subtitleBeats) &&
-    subtitleBeats.length > 0 &&
-    subtitleBeats.length <= 30 &&
-    subtitleBeats.every(isValidTimedBeat) &&
-    closeEnough(subtitleBeats[0].start, 0) &&
-    subtitleBeats.every((beat, index) =>
-      index === 0 || closeEnough(beat.start, subtitleBeats[index - 1].end),
-    ) &&
-    closeEnough(subtitleBeats[subtitleBeats.length - 1].end, durationSeconds, 0.05);
+  const narrationSlices = Array.from({ length: sceneCount }, (_, index) => {
+    const wordStart = Math.floor((words.length * index) / sceneCount);
+    const wordEnd = Math.floor((words.length * (index + 1)) / sceneCount);
+    return words.slice(wordStart, wordEnd);
+  });
+  const beatWords = beats.flatMap((beat) => beat.text.trim().split(/\s+/));
+  if (beats.length && beatWords.join(' ') === cleanScript) {
+    const timedSlices = Array.from({ length: sceneCount }, () => []);
+    for (const beat of beats) {
+      const beatText = beat.text.trim().split(/\s+/);
+      const wordDuration = (Number(beat.end) - Number(beat.start)) / beatText.length;
+      beatText.forEach((word, wordIndex) => {
+        const wordTime = Number(beat.start) + wordDuration * (wordIndex + 0.5);
+        const sceneIndex = segmentIndexForTime(wordTime, duration, sceneCount, totalFrames);
+        timedSlices[sceneIndex].push(word);
+      });
+    }
+    if (timedSlices.every((slice) => slice.length > 0) && timedSlices.flat().join(' ') === cleanScript) {
+      timedSlices.forEach((slice, index) => {
+        narrationSlices[index] = slice;
+      });
+    }
+  }
+  const segments = [];
 
-  if (matchingBeatWords && validBeatTiming) {
-    return subtitleBeats.map((beat) => ({
-      start: beat.start,
-      end: beat.end,
-      narrationSlice: beat.text.trim(),
-    }));
+  for (let index = 0; index < sceneCount; index += 1) {
+    const frameStart = Math.floor((totalFrames * index) / sceneCount);
+    const frameEnd = Math.floor((totalFrames * (index + 1)) / sceneCount);
+    const narrationSlice = narrationSlices[index].join(' ');
+    const sceneStart = frameStart / FPS;
+    const sceneEnd = index === sceneCount - 1 ? duration : frameEnd / FPS;
+    const segmentBeats = beats.filter((beat) => {
+      const midpoint = (Number(beat.start) + Number(beat.end)) / 2;
+      return midpoint >= sceneStart && (midpoint < sceneEnd || index === sceneCount - 1);
+    });
+
+    segments.push({
+      start: sceneStart,
+      end: sceneEnd,
+      narrationSlice,
+      subtitleBeats: segmentBeats.map((beat) => ({
+        start: Number(beat.start),
+        end: Number(beat.end),
+        text: beat.text.trim(),
+      })),
+    });
   }
 
-  const fallbackCount = sceneCount ?? Math.ceil(durationSeconds / 4);
-  const count = Math.min(words.length, fallbackCount);
-  if (!Number.isInteger(count) || count < 1 || count > 30) {
-    throw new Error('Narration scene segmentation requires between 1 and 30 scenes.');
+  return segments;
+}
+
+function scoreCompositions(narrationSlice) {
+  const text = String(narrationSlice || '');
+  return COMPOSITION_KEYWORDS.map(({ composition, patterns }) => ({
+    composition,
+    score: patterns.reduce((total, pattern) => total + (pattern.test(text) ? 1 : 0), 0),
+  }));
+}
+
+function assignUniqueCompositions(segments) {
+  let bestScore = Number.NEGATIVE_INFINITY;
+  let bestAssignment = [];
+
+  function search(index, used, assignment, totalScore) {
+    if (index >= segments.length) {
+      if (totalScore > bestScore) {
+        bestScore = totalScore;
+        bestAssignment = [...assignment];
+      }
+      return;
+    }
+
+    const preferred = PREFERRED_COMPOSITION_ORDER[index];
+    const scores = scoreCompositions(segments[index].narrationSlice);
+    for (const candidate of scores) {
+      if (used.has(candidate.composition)) continue;
+      const preferenceBonus = candidate.composition === preferred ? 0.2 : 0;
+      used.add(candidate.composition);
+      assignment.push(candidate.composition);
+      search(index + 1, used, assignment, totalScore + candidate.score + preferenceBonus);
+      assignment.pop();
+      used.delete(candidate.composition);
+    }
   }
-  return Array.from({ length: count }, (_, index) => {
-    const wordStart = Math.floor((words.length * index) / count);
-    const wordEnd = Math.floor((words.length * (index + 1)) / count);
-    return {
-      start: (durationSeconds * wordStart) / words.length,
-      end: index === count - 1 ? durationSeconds : (durationSeconds * wordEnd) / words.length,
-      narrationSlice: words.slice(wordStart, wordEnd).join(' '),
-    };
+
+  search(0, new Set(), [], 0);
+  return bestAssignment;
+}
+
+function getFallbackPalette(index, visualMood) {
+  const mood = String(visualMood || '').toLowerCase();
+  const offset = mood.includes('warm') || mood.includes('gold') ? 1 : 0;
+  return [...FALLBACK_PALETTES[(index + offset) % FALLBACK_PALETTES.length]];
+}
+
+export function createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats = []) {
+  const segments = createNarrationSegments(script, durationSeconds, subtitleBeats);
+  const compositions = assignUniqueCompositions(segments);
+  return segments.map((segment, index) => ({
+    ...segment,
+    composition: compositions[index],
+    backdrop: {
+      colors: getFallbackPalette(index, visualMood),
+      lightRays: true,
+      particles: 16,
+    },
+  }));
+}
+
+function isHexColor(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+export function normalizeSceneCode(
+  candidate,
+  script,
+  durationSeconds,
+  visualMood,
+  subtitleBeats = [],
+) {
+  const segments = createNarrationSegments(script, durationSeconds, subtitleBeats);
+  if (!Array.isArray(candidate) || candidate.length !== segments.length) return null;
+
+  const usedCompositions = new Set();
+  const usedPalettes = new Set();
+  const normalized = [];
+
+  for (let index = 0; index < segments.length; index += 1) {
+    const scene = candidate[index];
+    const expected = segments[index];
+    if (!scene || typeof scene !== 'object') return null;
+    if (!Number.isFinite(Number(scene.start)) || !Number.isFinite(Number(scene.end))) return null;
+    if (Math.abs(Number(scene.start) - expected.start) > 0.03) return null;
+    if (Math.abs(Number(scene.end) - expected.end) > 0.03) return null;
+    if (scene.narrationSlice !== expected.narrationSlice) return null;
+    if (!CINEMATIC_COMPOSITIONS.includes(scene.composition)) return null;
+    if (usedCompositions.has(scene.composition)) return null;
+
+    const colors = scene.backdrop?.colors;
+    if (!Array.isArray(colors) || colors.length !== 3 || !colors.every(isHexColor)) return null;
+    const paletteSignature = colors.map((color) => color.toUpperCase()).join(',');
+    if (usedPalettes.has(paletteSignature)) return null;
+    usedCompositions.add(scene.composition);
+    usedPalettes.add(paletteSignature);
+    normalized.push({
+      ...expected,
+      composition: scene.composition,
+      backdrop: {
+        colors: colors.map((color) => color.toUpperCase()),
+        lightRays: true,
+        particles: 16,
+      },
+    });
+  }
+
+  return normalized;
+}
+
+function rgba(hex, alpha) {
+  const value = Number.parseInt(hex.slice(1), 16);
+  const red = (value >> 16) & 255;
+  const green = (value >> 8) & 255;
+  const blue = value & 255;
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function createSceneContext(scene, localTime, duration) {
+  const canvas = createCanvas(WIDTH, HEIGHT);
+  const context = canvas.getContext('2d');
+  const colors = scene.backdrop.colors;
+  const progress = Math.max(0, Math.min(1, localTime / Math.max(0.001, duration)));
+  const sky = context.createLinearGradient(0, 0, WIDTH * 0.15, HEIGHT);
+  sky.addColorStop(0, colors[0]);
+  sky.addColorStop(0.56, colors[1]);
+  sky.addColorStop(1, '#080D19');
+  context.fillStyle = sky;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+
+  const glow = context.createRadialGradient(WIDTH * 0.62, HEIGHT * 0.4, 8, WIDTH * 0.62, HEIGHT * 0.4, HEIGHT * 0.75);
+  glow.addColorStop(0, rgba(colors[2], 0.24));
+  glow.addColorStop(1, rgba(colors[2], 0));
+  context.fillStyle = glow;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+
+  if (scene.backdrop.lightRays) {
+    context.save();
+    context.globalAlpha = 0.08;
+    context.fillStyle = colors[2];
+    for (let index = 0; index < 5; index += 1) {
+      const shift = Math.sin(localTime * 0.25 + index) * 55;
+      context.beginPath();
+      context.moveTo(420 + index * 36 + shift, 0);
+      context.lineTo(500 + index * 42 + shift, 0);
+      context.lineTo(310 + index * 22, HEIGHT);
+      context.lineTo(245 + index * 20, HEIGHT);
+      context.closePath();
+      context.fill();
+    }
+    context.restore();
+  }
+
+  const particleCount = Math.max(0, Math.min(28, safeNumber(scene.backdrop.particles, 16)));
+  for (let index = 0; index < particleCount; index += 1) {
+    const x = (index * 149 + Math.sin(localTime * 0.55 + index) * 35 + 60) % WIDTH;
+    const y = (index * 251 - localTime * (8 + (index % 5) * 2) + HEIGHT * 1.5) % HEIGHT;
+    const radius = 1.5 + (index % 3) * 0.8;
+    context.beginPath();
+    context.fillStyle = rgba(colors[2], 0.25 + (index % 4) * 0.08);
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  return { canvas, context, colors, progress };
+}
+
+function drawGlow(context, x, y, radius, color, alpha = 0.42) {
+  const glow = context.createRadialGradient(x, y, 0, x, y, radius);
+  glow.addColorStop(0, rgba(color, alpha));
+  glow.addColorStop(1, rgba(color, 0));
+  context.fillStyle = glow;
+  context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function drawProfileHead(context, colors) {
+  const x = 225;
+  const y = 630;
+  const head = context.createLinearGradient(70, 260, 440, 900);
+  head.addColorStop(0, '#1A3346');
+  head.addColorStop(1, '#07131F');
+  context.fillStyle = head;
+  context.beginPath();
+  context.moveTo(x - 138, y - 245);
+  context.bezierCurveTo(x - 10, y - 365, x + 157, y - 300, x + 167, y - 155);
+  context.lineTo(x + 156, y - 70);
+  context.lineTo(x + 225, y - 20);
+  context.lineTo(x + 173, y + 22);
+  context.lineTo(x + 189, y + 70);
+  context.lineTo(x + 140, y + 92);
+  context.lineTo(x + 129, y + 186);
+  context.lineTo(x + 48, y + 247);
+  context.lineTo(x - 137, y + 221);
+  context.bezierCurveTo(x - 225, y + 152, x - 247, y - 93, x - 138, y - 245);
+  context.closePath();
+  context.fill();
+
+  context.fillStyle = '#0A1721';
+  context.beginPath();
+  context.moveTo(x - 20, y + 160);
+  context.lineTo(x + 32, y + 220);
+  context.lineTo(x + 85, y + 164);
+  context.lineTo(x + 226, y + 194);
+  context.lineTo(x + 296, y + 401);
+  context.lineTo(x - 265, y + 401);
+  context.lineTo(x - 217, y + 246);
+  context.closePath();
+  context.fill();
+
+  const nodes = [
+    [142, 470], [215, 403], [286, 482], [159, 579], [254, 618],
+    [119, 704], [214, 766], [312, 706], [327, 566],
+  ];
+  context.lineWidth = 3;
+  context.strokeStyle = rgba(colors[2], 0.35);
+  for (let index = 0; index < nodes.length; index += 1) {
+    for (let next = index + 1; next < nodes.length; next += 1) {
+      const distance = Math.hypot(nodes[index][0] - nodes[next][0], nodes[index][1] - nodes[next][1]);
+      if (distance < 150) {
+        context.beginPath();
+        context.moveTo(nodes[index][0], nodes[index][1]);
+        context.lineTo(nodes[next][0], nodes[next][1]);
+        context.stroke();
+      }
+    }
+  }
+  nodes.forEach(([nodeX, nodeY], index) => {
+    drawGlow(context, nodeX, nodeY, 38, colors[2], 0.18);
+    context.beginPath();
+    context.fillStyle = index % 3 === 0 ? '#FFE8A2' : colors[2];
+    context.arc(nodeX, nodeY, index % 3 === 0 ? 7 : 5, 0, Math.PI * 2);
+    context.fill();
   });
 }
 
-function validActor(actor) {
-  return actor &&
-    Number.isFinite(actor.x) && actor.x >= 0 && actor.x <= 100 &&
-    Number.isFinite(actor.y) && actor.y >= 10 && actor.y <= 100 &&
-    Number.isFinite(actor.scale) && actor.scale >= 0.2 && actor.scale <= 1.6 &&
-    POSES.has(actor.pose) &&
-    typeof actor.highlight === 'boolean' &&
-    actor.motion &&
-    Number.isFinite(actor.motion.dx) && Math.abs(actor.motion.dx) <= 8 &&
-    Number.isFinite(actor.motion.dy) && Math.abs(actor.motion.dy) <= 8 &&
-    Number.isFinite(actor.motion.pulse) && actor.motion.pulse >= 0 && actor.motion.pulse <= 0.2;
-}
+function drawMindFilter(context, colors, localTime) {
+  drawGlow(context, 265, 620, 420, colors[2], 0.14);
+  drawProfileHead(context, colors);
 
-function validElement(element) {
-  return element &&
-    ICONS.has(element.icon) &&
-    Number.isFinite(element.x) && element.x >= 0 && element.x <= 100 &&
-    Number.isFinite(element.y) && element.y >= 0 && element.y <= 100 &&
-    Number.isFinite(element.size) && element.size >= 5 && element.size <= 28 &&
-    isColor(element.color) &&
-    ELEMENT_ANIMATIONS.has(element.animation);
-}
-
-function validConnector(connector) {
-  return connector &&
-    CONNECTOR_TYPES.has(connector.type) &&
-    [connector.x1, connector.y1, connector.x2, connector.y2]
-      .every((coordinate) => Number.isFinite(coordinate) && coordinate >= 0 && coordinate <= 100) &&
-    isColor(connector.color) &&
-    CONNECTOR_ANIMATIONS.has(connector.animation);
-}
-
-function normalizeCallout(callout) {
-  const text = typeof callout?.text === 'string'
-    ? callout.text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/gu, ' ').trim()
-    : '';
-  const wordCount = text.split(/\s+/u).filter(Boolean).length;
-  return wordCount >= 2 && wordCount <= 3 && text.length <= 36 ? { text } : null;
-}
-
-export function normalizeSceneCode(candidate, durationSeconds, narrationSegments = []) {
-  if (
-    !Array.isArray(candidate) ||
-    candidate.length !== narrationSegments.length ||
-    candidate.length < 1 ||
-    candidate.length > 30
-  ) {
-    return null;
-  }
-
-  const scenes = [];
-  for (const [index, scene] of candidate.entries()) {
-    const expected = narrationSegments[index];
-    if (
-      !scene ||
-      typeof scene.start !== 'number' ||
-      typeof scene.end !== 'number' ||
-      !closeEnough(scene.start, expected.start) ||
-      !closeEnough(scene.end, expected.end) ||
-      scene.end <= scene.start ||
-      scene.end > durationSeconds + 0.05 ||
-      scene.narrationSlice !== expected.narrationSlice ||
-      !scene.backdrop ||
-      !Array.isArray(scene.backdrop.colors) ||
-      scene.backdrop.colors.length !== 3 ||
-      !scene.backdrop.colors.every(isColor) ||
-      !GEOMETRIES.has(scene.backdrop.geometry) ||
-      !Number.isInteger(scene.backdrop.lightRays) ||
-      scene.backdrop.lightRays < 0 ||
-      scene.backdrop.lightRays > 24 ||
-      !Number.isInteger(scene.backdrop.particles) ||
-      scene.backdrop.particles < 0 ||
-      scene.backdrop.particles > 24 ||
-      !Array.isArray(scene.actors) ||
-      scene.actors.length < 1 ||
-      scene.actors.length > 6 ||
-      !scene.actors.every(validActor) ||
-      !Array.isArray(scene.elements) ||
-      scene.elements.length > 6 ||
-      !scene.elements.every(validElement) ||
-      !Array.isArray(scene.connectors) ||
-      scene.connectors.length > 4 ||
-      !scene.connectors.every(validConnector)
-    ) {
-      return null;
-    }
-
-    scenes.push({
-      start: expected.start,
-      end: expected.end,
-      narrationSlice: expected.narrationSlice,
-      backdrop: {
-        colors: [...scene.backdrop.colors],
-        geometry: scene.backdrop.geometry,
-        lightRays: scene.backdrop.lightRays,
-        particles: scene.backdrop.particles,
-      },
-      actors: scene.actors.map((actor) => ({
-        x: actor.x,
-        y: actor.y,
-        scale: actor.scale,
-        pose: actor.pose,
-        highlight: actor.highlight,
-        motion: { dx: actor.motion.dx, dy: actor.motion.dy, pulse: actor.motion.pulse },
-      })),
-      elements: scene.elements.map((element) => ({
-        icon: element.icon,
-        x: element.x,
-        y: element.y,
-        size: element.size,
-        color: element.color,
-        animation: element.animation,
-      })),
-      connectors: scene.connectors.map((connector) => ({
-        type: connector.type,
-        x1: connector.x1,
-        y1: connector.y1,
-        x2: connector.x2,
-        y2: connector.y2,
-        color: connector.color,
-        animation: connector.animation,
-      })),
-      callout: normalizeCallout(scene.callout),
-    });
-  }
-  if (
-    !closeEnough(scenes[0].start, 0) ||
-    !closeEnough(scenes.at(-1).end, durationSeconds, 0.05) ||
-    scenes.some((scene, index) =>
-      index > 0 && !closeEnough(scene.start, scenes[index - 1].end),
-    )
-  ) {
-    return null;
-  }
-  scenes[scenes.length - 1].end = durationSeconds;
-  return scenes;
-}
-
-function fallbackElements(text, index, palette) {
-  const elements = [];
-  const add = (icon, x, y, size, animation = 'pulse') => {
-    elements.push({ icon, x, y, size, color: palette[2], animation });
-  };
-  if (hasAny(text, /\b(time|clock|hour|minute|deadline|wait)\b|waqt|samay|ghadi|समय|घड़ी|वक्त/u)) {
-    add('hourglass', 72, 39, 19, 'float');
-  }
-  if (hasAny(text, /\b(trap|chain|locked|lock|stuck|blocked)\b|jaal|phansa|bandhan|कैद|जाल|फँस/u)) {
-    add('broken_chain', 73, 56, 20, 'shake');
-    add('lock_key', 28, 43, 13, 'orbit');
-  }
-  if (hasAny(text, /\b(brain|mind|memory|psychology|think|focus|attention)\b|dimaag|dimag|soch|yaad|mann|दिमाग|सोच|याद|मन/u)) {
-    add('brain_waves', 72, 38, 20, 'pulse');
-  }
-  if (hasAny(text, /\b(success|win|winner|leader|power|king|crown|rise|goal)\b|jeet|safal|raja|taqat|shakti|kamyab|जीत|सफल|राजा|शक्ति|कामयाब/u)) {
-    add('golden_crown', 72, 37, 19, 'float');
-    add('ladder', 80, 68, 13, 'pulse');
-  }
-  if (hasAny(text, /\b(choice|choose|decision|versus|vs|but|option|balance)\b|chunav|faisla|lekin|magar|muqabla|चुनाव|फैसला|लेकिन|मगर|मुकाबला/u)) {
-    add('balance_scale', 72, 40, 20, 'pulse');
-    add('eye_focus', 28, 42, 15, 'pulse');
-  }
-  if (hasAny(text, /\b(crowd|people|everyone|alone|isolated|different|society)\b|bheed|akela|alag|log|भीड़|अकेला|अलग|लोग/u)) {
-    add('target_bullseye', 72, 39, 17, 'orbit');
-  }
-  if (hasAny(text, /\b(fear|stress|anger|heart|emotion|storm|pressure)\b|darr|dar|tanaav|gussa|dil|डर|तनाव|गुस्सा|दिल/u)) {
-    add('storm_lightning', 70, 39, 18, 'shake');
-    add('heart_pulse', 30, 43, 14, 'pulse');
-  }
-  if (hasAny(text, /\b(rule|lesson|learn|wisdom|book|story|secret)\b|niyam|seekh|gyaan|raaz|कहानी|नियम|सीख|ज्ञान|राज़/u)) {
-    add('book_scroll', 72, 42, 18, 'float');
-  }
-  if (!elements.length) {
-    add(index % 2 ? 'target_bullseye' : 'eye_focus', 72, 42, 18, 'pulse');
-  }
-  return elements.slice(0, 6);
-}
-
-function fallbackCallout(text, index) {
-  if (hasAny(text, /\b(time|clock|hour|deadline)\b|waqt|samay|ghadi|समय|घड़ी/u)) return { text: 'WAQT KI KEEMAT' };
-  if (hasAny(text, /\b(trap|chain|locked|stuck)\b|jaal|phansa|कैद|जाल/u)) return { text: 'JAAL KA RAAZ' };
-  if (hasAny(text, /\b(brain|mind|memory|think|focus)\b|dimaag|dimag|soch|yaad|दिमाग|सोच|याद/u)) return { text: 'DIMAAGI RAAZ' };
-  if (hasAny(text, /\b(success|win|leader|power|king|goal)\b|jeet|safal|raja|taqat|जीत|सफल|राजा|शक्ति/u)) return { text: 'JEET KA RAASTA' };
-  if (hasAny(text, /\b(choice|choose|decision|versus|vs|option)\b|chunav|faisla|lekin|चुनाव|फैसला|लेकिन/u)) return { text: 'SAHI CHUNAV' };
-  if (hasAny(text, /\b(crowd|people|alone|isolated|different)\b|bheed|akela|alag|भीड़|अकेला|अलग/u)) return { text: 'BHEED SE ALAG' };
-  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (words.length >= 2) return { text: `${words[index % words.length]} ${words[(index + 1) % words.length]}`.toLocaleUpperCase() };
-  return null;
-}
-
-function createFallbackScene(segment, index, mood) {
-  const text = segment.narrationSlice.toLocaleLowerCase();
-  const isCrowd = hasAny(text, /\b(crowd|people|everyone|society|alone|isolated)\b|bheed|akela|log|समाज|भीड़|अकेला|लोग/u);
-  const isAlone = hasAny(text, /\b(alone|isolated|different|solo)\b|akela|tanha|alag|अकेला|अलग/u);
-  const isStressed = hasAny(text, /\b(stress|fear|pressure|panic|worry)\b|darr|tanaav|pareshan|डर|तनाव|परेशान/u);
-  const isSuccess = hasAny(text, /\b(success|win|leader|power|king|rise|goal)\b|jeet|safal|raja|taqat|जीत|सफल|राजा|शक्ति/u);
-  const isThinking = hasAny(text, /\b(brain|mind|think|memory|focus|psychology)\b|dimaag|dimag|soch|yaad|दिमाग|सोच|याद/u);
-  const isChoice = hasAny(text, /\b(choice|choose|decision|versus|vs|option|but)\b|chunav|faisla|lekin|magar|चुनाव|फैसला|लेकिन|मगर/u);
-  const isTime = hasAny(text, /\b(time|clock|hour|minute|deadline)\b|waqt|samay|ghadi|समय|घड़ी/u);
-  const isTrap = hasAny(text, /\b(trap|chain|locked|stuck|blocked)\b|jaal|phansa|bandhan|कैद|जाल/u);
-  const moodText = String(mood ?? '').toLocaleLowerCase();
-  const paletteOffset = /warm|hope|gold/i.test(moodText)
-    ? 3
-    : /cool|calm|blue/i.test(moodText)
-      ? 4
-      : 0;
-  const colors = FALLBACK_PALETTES[(index + paletteOffset) % FALLBACK_PALETTES.length];
-  const geometry = isTime
-    ? 'city_night'
-    : isThinking
-      ? 'neural_void'
-      : isTrap || isStressed
-        ? 'storm_clouds'
-        : isSuccess
-          ? 'mountain_peak'
-          : isChoice
-            ? 'minimal_studio'
-            : 'palace_pillars';
-  const actorCount = isCrowd ? 5 : 1;
-  const actorX = actorCount === 1
-    ? [isAlone ? 42 : 50]
-    : [12, 31, 50, 69, 88];
-  const actors = actorX.map((x, actorIndex) => ({
-    x,
-    y: 76 + (actorIndex % 2) * 2,
-    scale: actorCount === 1 ? 1 : (actorIndex === 2 ? 0.82 : 0.62),
-    pose: isStressed
-      ? 'stressed_head'
-      : isThinking
-        ? 'thinking'
-        : isChoice
-          ? 'pointing'
-          : isTime
-            ? 'walking'
-            : isSuccess
-              ? 'reaching_up'
-              : isCrowd && actorIndex !== 2
-                ? 'crowded'
-                : 'standing',
-    highlight: actorCount === 1 || actorIndex === 2 || isAlone && actorIndex === 2,
-    motion: {
-      dx: actorCount === 1 ? 0.7 : 0.25,
-      dy: isStressed ? 0.7 : 0.35,
-      pulse: isSuccess ? 0.06 : 0.025,
-    },
-  }));
-  const elements = fallbackElements(text, index, colors);
-  const mainElement = elements[0];
-  const connectors = mainElement
-    ? [{
-        type: isChoice ? 'divider' : isTrap ? 'chain' : 'arrow',
-        x1: actors.find((actor) => actor.highlight)?.x ?? 50,
-        y1: 63,
-        x2: mainElement.x,
-        y2: mainElement.y + 8,
-        color: colors[2],
-        animation: isTrap ? 'dash' : 'flow',
-      }]
-    : [];
-  return {
-    ...segment,
-    backdrop: {
-      colors,
-      geometry,
-      lightRays: isSuccess || isThinking ? 10 : 5,
-      particles: isCrowd ? 12 : 8,
-    },
-    actors,
-    elements,
-    connectors,
-    callout: fallbackCallout(text, index),
-  };
-}
-
-export function createFallbackPlan(script, durationSeconds, mood, subtitleBeats = []) {
-  return createNarrationSegments(script, durationSeconds, subtitleBeats)
-    .map((segment, index) => createFallbackScene(segment, index, mood));
-}
-
-function drawBackdropGeometry(context, geometry, accent, timeSeconds) {
-  context.save();
-  context.strokeStyle = `${accent}55`;
-  context.fillStyle = `${accent}18`;
-  context.lineWidth = 5;
-  if (geometry === 'palace_pillars') {
-    for (const x of [70, WIDTH - 95]) {
-      context.fillRect(x, HEIGHT * 0.3, 24, HEIGHT * 0.48);
-      context.beginPath();
-      context.moveTo(x - 24, HEIGHT * 0.31);
-      context.quadraticCurveTo(x + 12, HEIGHT * 0.11, x + 48, HEIGHT * 0.31);
-      context.stroke();
-    }
-  } else if (geometry === 'mountain_peak') {
-    context.beginPath();
-    context.moveTo(0, HEIGHT * 0.72);
-    context.lineTo(WIDTH * 0.23, HEIGHT * 0.36);
-    context.lineTo(WIDTH * 0.39, HEIGHT * 0.61);
-    context.lineTo(WIDTH * 0.62, HEIGHT * 0.27);
-    context.lineTo(WIDTH, HEIGHT * 0.7);
-    context.closePath();
-    context.fill();
-    context.stroke();
-  } else if (geometry === 'city_night') {
-    for (let building = 0; building < 8; building += 1) {
-      const buildingWidth = 42 + (building % 3) * 17;
-      const x = building * 98 - 10;
-      const top = HEIGHT * (0.42 + (building % 4) * 0.055);
-      context.strokeRect(x, top, buildingWidth, HEIGHT * 0.37);
-      for (let row = 0; row < 4; row += 1) {
-        context.globalAlpha = 0.2 + ((building + row) % 3) * 0.12;
-        context.fillRect(x + 10, top + 18 + row * 38, 8, 10);
-      }
-    }
-    context.globalAlpha = 1;
-  } else if (geometry === 'neural_void') {
-    for (let node = 0; node < 8; node += 1) {
-      const angle = node * Math.PI / 4 + timeSeconds * 0.06;
-      const x = WIDTH / 2 + Math.cos(angle) * WIDTH * 0.34;
-      const y = HEIGHT * 0.48 + Math.sin(angle) * HEIGHT * 0.22;
-      context.beginPath();
-      context.moveTo(WIDTH / 2, HEIGHT * 0.48);
-      context.lineTo(x, y);
-      context.arc(x, y, 5, 0, Math.PI * 2);
-      context.stroke();
-    }
-  } else if (geometry === 'storm_clouds') {
-    for (let cloud = 0; cloud < 4; cloud += 1) {
-      const x = WIDTH * (0.12 + cloud * 0.27) + Math.sin(timeSeconds * 0.18 + cloud) * 8;
-      const y = HEIGHT * (0.23 + (cloud % 2) * 0.08);
-      context.beginPath();
-      context.ellipse(x, y, 105, 30, 0, 0, Math.PI * 2);
-      context.ellipse(x - 46, y + 13, 55, 27, 0, 0, Math.PI * 2);
-      context.ellipse(x + 43, y + 13, 62, 33, 0, 0, Math.PI * 2);
-      context.fill();
-      context.stroke();
-    }
-  } else {
-    context.beginPath();
-    context.moveTo(0, HEIGHT * 0.76);
-    context.quadraticCurveTo(WIDTH / 2, HEIGHT * 0.72, WIDTH, HEIGHT * 0.76);
-    context.stroke();
-    context.beginPath();
-    context.arc(WIDTH / 2, HEIGHT * 0.43, 185, 0, Math.PI * 2);
-    context.stroke();
-  }
-  context.restore();
-}
-
-function drawBackdrop(context, scene, sceneIndex, timeSeconds) {
-  const gradient = context.createLinearGradient(0, 0, WIDTH * 0.35, HEIGHT);
-  gradient.addColorStop(0, scene.backdrop.colors[0]);
-  gradient.addColorStop(0.55, scene.backdrop.colors[1]);
-  gradient.addColorStop(1, '#05070C');
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
-
-  const glow = context.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.4, 8, WIDTH * 0.5, HEIGHT * 0.4, HEIGHT * 0.7);
-  glow.addColorStop(0, `${scene.backdrop.colors[2]}2B`);
-  glow.addColorStop(1, '#05070C00');
-  context.fillStyle = glow;
-  context.fillRect(0, 0, WIDTH, HEIGHT);
-  drawBackdropGeometry(context, scene.backdrop.geometry, scene.backdrop.colors[2], timeSeconds);
-
-  const rayCount = scene.backdrop.lightRays;
-  context.save();
-  context.translate(WIDTH / 2, HEIGHT * 0.48);
-  context.strokeStyle = `${scene.backdrop.colors[2]}20`;
-  context.lineWidth = 2;
-  for (let ray = 0; ray < rayCount; ray += 1) {
-    const angle = (ray / Math.max(1, rayCount)) * Math.PI * 2 + timeSeconds * 0.025;
-    context.beginPath();
-    context.moveTo(Math.cos(angle) * 80, Math.sin(angle) * 80);
-    context.lineTo(Math.cos(angle) * HEIGHT, Math.sin(angle) * HEIGHT);
-    context.stroke();
-  }
-  context.restore();
-
-  for (let particle = 0; particle < scene.backdrop.particles; particle += 1) {
-    const x = (particle * 173 + sceneIndex * 67 + Math.sin(timeSeconds * 0.7 + particle) * 9) % WIDTH;
-    const y = (particle * 317 + sceneIndex * 109 - timeSeconds * (9 + particle % 5) + HEIGHT * 4) % HEIGHT;
-    context.globalAlpha = 0.25 + (particle % 4) * 0.08;
-    context.fillStyle = particle % 2 ? scene.backdrop.colors[2] : '#B6D7E8';
-    context.beginPath();
-    context.arc(x, y, particle % 5 === 0 ? 2.2 : 1.3, 0, Math.PI * 2);
-    context.fill();
-  }
-  context.globalAlpha = 1;
-}
-
-function drawConnector(context, connector, timeSeconds) {
-  const startX = connector.x1 * WIDTH / 100;
-  const startY = connector.y1 * HEIGHT / 100;
-  const endX = connector.x2 * WIDTH / 100;
-  const endY = connector.y2 * HEIGHT / 100;
-  const pulse = connector.animation === 'pulse' ? 0.65 + Math.sin(timeSeconds * 3) * 0.3 : 1;
-  context.save();
-  context.globalAlpha = pulse;
-  context.strokeStyle = connector.color;
-  context.fillStyle = connector.color;
-  context.lineWidth = connector.type === 'beam' ? 8 : 4;
-  context.lineCap = 'round';
-  if (connector.animation === 'dash' || connector.type === 'chain') {
-    context.setLineDash([12, 11]);
-    context.lineDashOffset = -timeSeconds * 24;
-  }
+  const funnel = context.createLinearGradient(430, 500, 610, 700);
+  funnel.addColorStop(0, rgba(colors[2], 0.75));
+  funnel.addColorStop(1, rgba(colors[2], 0.04));
+  context.fillStyle = funnel;
   context.beginPath();
-  context.moveTo(startX, startY);
-  const bend = connector.type === 'divider' ? 0 : Math.sin(timeSeconds * 1.4) * 14;
-  context.quadraticCurveTo((startX + endX) / 2 + bend, (startY + endY) / 2 - bend, endX, endY);
+  context.moveTo(625, 420);
+  context.lineTo(625, 815);
+  context.lineTo(427, 680);
+  context.lineTo(427, 552);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = rgba(colors[2], 0.85);
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(625, 420);
+  context.lineTo(427, 552);
+  context.lineTo(427, 680);
+  context.lineTo(625, 815);
   context.stroke();
-  if (connector.type === 'arrow' || connector.type === 'beam') {
-    const angle = Math.atan2(endY - startY, endX - startX);
-    const headSize = connector.type === 'beam' ? 18 : 13;
-    context.setLineDash([]);
-    context.beginPath();
-    context.moveTo(endX, endY);
-    context.lineTo(endX - headSize * Math.cos(angle - 0.45), endY - headSize * Math.sin(angle - 0.45));
-    context.lineTo(endX - headSize * Math.cos(angle + 0.45), endY - headSize * Math.sin(angle + 0.45));
-    context.closePath();
-    context.fill();
+
+  for (let index = 0; index < 4; index += 1) {
+    const travel = (localTime * 105 + index * 128) % 310;
+    const x = 685 - travel;
+    const y = 516 + index * 54;
+    drawGlow(context, x, y, 42, colors[2], 0.25);
+    context.save();
+    context.translate(x, y);
+    context.rotate(Math.sin(localTime + index) * 0.12);
+    context.fillStyle = '#FFE6A1';
+    context.fillRect(-18, -12, 36, 24);
+    context.restore();
   }
-  context.restore();
-}
 
-function drawActor(context, actor, actorIndex, sceneIndex, timeSeconds) {
-  const phase = actorIndex * 1.7 + sceneIndex * 0.63;
-  const motionX = Math.sin(timeSeconds * 1.5 + phase) * actor.motion.dx * WIDTH / 100;
-  const motionY = Math.sin(timeSeconds * 1.2 + phase) * actor.motion.dy * HEIGHT / 100;
-  const pulse = 1 + Math.sin(timeSeconds * 2 + phase) * actor.motion.pulse;
-  const x = actor.x * WIDTH / 100 + motionX;
-  const footY = actor.y * HEIGHT / 100 + motionY;
-  const size = actor.scale * pulse;
-  const headY = footY - 103 * size;
-  const color = actor.highlight ? '#E6B967' : '#68717D';
-  const armMotion = actor.pose === 'walking' ? Math.sin(timeSeconds * 4 + phase) * 12 : 0;
-  const shoulderY = footY - 76 * size;
-  const elbowY = footY - 43 * size;
-  const handY = footY - 8 * size;
-  const armPoints = {
-    standing: [[-37, elbowY, -43, handY], [37, elbowY, 43, handY]],
-    walking: [[-38, elbowY - armMotion, -52, handY + armMotion], [38, elbowY + armMotion, 52, handY - armMotion]],
-    thinking: [[-38, elbowY, -48, handY], [38, footY - 102 * size, 22, headY + 9 * size]],
-    pointing: [[-38, elbowY, -48, handY], [42, footY - 122 * size, 92, footY - 143 * size]],
-    reaching_up: [[-39, footY - 133 * size, -65, footY - 176 * size], [39, footY - 133 * size, 65, footY - 176 * size]],
-    stressed_head: [[-38, footY - 111 * size, -20, footY - 143 * size], [38, footY - 111 * size, 20, footY - 143 * size]],
-    meditating: [[-37, elbowY, -68, footY - 41 * size], [37, elbowY, 68, footY - 41 * size]],
-    crowded: [[-38, elbowY, -66, footY - 62 * size], [38, elbowY, 66, footY - 62 * size]],
-  }[actor.pose];
-
-  context.save();
-  if (actor.highlight) {
-    context.strokeStyle = `${color}3B`;
-    context.lineWidth = Math.max(3, size * 9);
+  for (let index = 0; index < 3; index += 1) {
+    const travel = (localTime * 70 + index * 150) % 280;
+    const x = 668 - travel;
+    const y = 448 + index * 128;
+    context.fillStyle = '#55606B';
+    context.save();
+    context.translate(x, y);
+    context.rotate(0.35 + Math.sin(localTime * 2 + index) * 0.18);
+    context.fillRect(-20, -17, 40, 34);
+    context.restore();
+    context.strokeStyle = rgba('#AEB5BC', 0.68);
+    context.lineWidth = 4;
     context.beginPath();
-    context.arc(x, footY - 62 * size, 50 * size, 0, Math.PI * 2);
+    context.moveTo(420, y - 16);
+    context.lineTo(390, y - 40);
     context.stroke();
   }
+}
+
+function drawEvidenceScale(context, colors, localTime) {
+  const pivotX = WIDTH / 2;
+  const pivotY = 480;
+  const angle = Math.sin(localTime * 1.25) * 0.075;
+  const leftX = pivotX - Math.cos(angle) * 235;
+  const leftY = pivotY + Math.sin(angle) * 235;
+  const rightX = pivotX + Math.cos(angle) * 235;
+  const rightY = pivotY - Math.sin(angle) * 235;
+  const bowlOffset = Math.sin(localTime * 1.5) * 10;
+
+  drawGlow(context, leftX, leftY + 205, 150, colors[2], 0.2);
+  drawGlow(context, rightX, rightY + 205, 150, '#75D8E6', 0.2);
+  context.fillStyle = '#172C3C';
+  context.beginPath();
+  context.moveTo(pivotX - 40, 1120);
+  context.lineTo(pivotX + 40, 1120);
+  context.lineTo(pivotX + 12, 506);
+  context.lineTo(pivotX - 12, 506);
+  context.closePath();
+  context.fill();
+  context.fillStyle = rgba(colors[2], 0.8);
+  context.beginPath();
+  context.moveTo(pivotX - 190, 1130);
+  context.quadraticCurveTo(pivotX, 1070, pivotX + 190, 1130);
+  context.lineTo(pivotX + 170, 1167);
+  context.lineTo(pivotX - 170, 1167);
+  context.closePath();
+  context.fill();
+
+  context.save();
+  context.translate(pivotX, pivotY);
+  context.rotate(-angle);
+  const beam = context.createLinearGradient(-250, 0, 250, 0);
+  beam.addColorStop(0, '#86DCE8');
+  beam.addColorStop(0.5, '#F8D27D');
+  beam.addColorStop(1, '#F4B95F');
+  context.strokeStyle = beam;
+  context.lineWidth = 17;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.moveTo(-245, 0);
+  context.lineTo(245, 0);
+  context.stroke();
+  context.restore();
+
+  [[leftX, leftY, '#78D9E5'], [rightX, rightY, colors[2]]].forEach(([x, y, color], index) => {
+    const sway = index === 0 ? bowlOffset : -bowlOffset;
+    context.strokeStyle = rgba('#F5D99A', 0.75);
+    context.lineWidth = 6;
+    context.beginPath();
+    context.moveTo(x - 87, y + 5);
+    context.lineTo(x - 72, y + 177 + sway);
+    context.moveTo(x + 87, y + 5);
+    context.lineTo(x + 72, y + 177 + sway);
+    context.stroke();
+    context.fillStyle = rgba(color, 0.27);
+    context.strokeStyle = color;
+    context.lineWidth = 5;
+    context.beginPath();
+    context.ellipse(x, y + 184 + sway, 105, 28, 0, 0, Math.PI);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    drawGlow(context, x, y + 120 + sway, 86, color, 0.25);
+    context.beginPath();
+    context.fillStyle = color;
+    context.arc(x, y + 120 + sway, 45, 0, Math.PI * 2);
+    context.fill();
+  });
+
+  context.fillStyle = '#F9E7BB';
+  context.beginPath();
+  context.arc(pivotX, pivotY, 32, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawCrowdFigure(context, x, groundY, scale, color, highlighted = false) {
+  const headRadius = 21 * scale;
+  const bodyWidth = 66 * scale;
+  const bodyHeight = 126 * scale;
   context.fillStyle = color;
   context.beginPath();
-  context.arc(x, headY, 17 * size, 0, Math.PI * 2);
+  context.arc(x, groundY - bodyHeight - headRadius, headRadius, 0, Math.PI * 2);
   context.fill();
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-  context.strokeStyle = color;
-  context.lineWidth = 19 * size;
   context.beginPath();
-  context.moveTo(x, headY + 21 * size);
-  context.lineTo(x, footY - 29 * size);
-  for (const [elbowX, elbow, handX, hand] of armPoints) {
-    context.moveTo(x, shoulderY);
-    context.lineTo(x + elbowX * size, elbow);
-    context.lineTo(x + handX * size, hand);
+  context.moveTo(x - bodyWidth / 2, groundY - bodyHeight);
+  context.quadraticCurveTo(x, groundY - bodyHeight - 22 * scale, x + bodyWidth / 2, groundY - bodyHeight);
+  context.lineTo(x + bodyWidth * 0.68, groundY);
+  context.lineTo(x - bodyWidth * 0.68, groundY);
+  context.closePath();
+  context.fill();
+  if (highlighted) {
+    context.strokeStyle = '#FFE5A0';
+    context.lineWidth = 7 * scale;
+    context.beginPath();
+    context.moveTo(x - 12 * scale, groundY - 12 * scale);
+    context.lineTo(x - 23 * scale, groundY + 52 * scale);
+    context.moveTo(x + 12 * scale, groundY - 12 * scale);
+    context.lineTo(x + 28 * scale, groundY + 50 * scale);
+    context.stroke();
   }
-  if (actor.pose === 'meditating') {
-    context.moveTo(x, footY - 29 * size);
-    context.lineTo(x - 38 * size, footY - 4 * size);
-    context.lineTo(x + 38 * size, footY - 4 * size);
-  } else {
-    const step = actor.pose === 'walking' ? Math.sin(timeSeconds * 4 + phase) * 13 * size : 0;
-    context.moveTo(x, footY - 29 * size);
-    context.lineTo(x - 28 * size + step, footY);
-    context.moveTo(x, footY - 29 * size);
-    context.lineTo(x + 28 * size - step, footY);
-  }
-  context.stroke();
-  context.restore();
 }
 
-function drawIcon(context, icon) {
+function drawCrowdVsOne(context, colors, progress, localTime) {
+  const horizon = 520;
+  const sunX = 526;
+  const sunY = 472;
+  drawGlow(context, sunX, sunY, 290, colors[2], 0.48);
+  const sun = context.createRadialGradient(sunX, sunY, 5, sunX, sunY, 180);
+  sun.addColorStop(0, '#FFF3C9');
+  sun.addColorStop(1, rgba(colors[2], 0));
+  context.fillStyle = sun;
   context.beginPath();
-  switch (icon) {
-    case 'brain_waves':
-      context.arc(-0.2, 0, 0.48, Math.PI * 0.55, Math.PI * 1.48);
-      context.arc(0.2, 0, 0.48, Math.PI * 1.55, Math.PI * 0.45);
-      context.moveTo(0, -0.42);
-      context.lineTo(0, 0.42);
-      context.moveTo(-0.35, -0.12);
-      context.quadraticCurveTo(-0.04, -0.28, 0.08, -0.1);
-      context.quadraticCurveTo(0.28, 0.12, 0.4, -0.02);
-      context.moveTo(-0.32, 0.16);
-      context.quadraticCurveTo(-0.08, 0.02, 0.05, 0.22);
-      context.quadraticCurveTo(0.22, 0.34, 0.38, 0.18);
-      break;
-    case 'broken_chain':
-      context.roundRect(-0.48, -0.28, 0.48, 0.34, 0.16);
-      context.moveTo(0.08, 0.22);
-      context.roundRect(0.03, -0.06, 0.46, 0.34, 0.16);
-      context.moveTo(-0.07, -0.03);
-      context.lineTo(0.04, -0.14);
-      context.moveTo(-0.05, 0.1);
-      context.lineTo(0.06, 0.21);
-      break;
-    case 'hourglass':
-      context.moveTo(-0.38, -0.44);
-      context.lineTo(0.38, -0.44);
-      context.lineTo(0.12, -0.08);
-      context.lineTo(0.38, 0.44);
-      context.lineTo(-0.38, 0.44);
-      context.lineTo(-0.12, -0.08);
-      context.closePath();
-      context.moveTo(-0.2, 0.28);
-      context.lineTo(0.2, 0.28);
-      break;
-    case 'chess_king':
-      context.moveTo(-0.35, 0.4);
-      context.lineTo(-0.28, 0.14);
-      context.lineTo(-0.2, -0.18);
-      context.lineTo(0.2, -0.18);
-      context.lineTo(0.28, 0.14);
-      context.lineTo(0.35, 0.4);
-      context.closePath();
-      context.moveTo(0, -0.48);
-      context.lineTo(0, -0.22);
-      context.moveTo(-0.14, -0.35);
-      context.lineTo(0.14, -0.35);
-      break;
-    case 'balance_scale':
-      context.moveTo(0, -0.42);
-      context.lineTo(0, 0.36);
-      context.moveTo(-0.42, -0.2);
-      context.lineTo(0.42, -0.2);
-      context.moveTo(-0.3, -0.2);
-      context.lineTo(-0.42, 0.16);
-      context.lineTo(-0.18, 0.16);
-      context.closePath();
-      context.moveTo(0.3, -0.2);
-      context.lineTo(0.18, 0.16);
-      context.lineTo(0.42, 0.16);
-      context.closePath();
-      context.moveTo(-0.2, 0.4);
-      context.lineTo(0.2, 0.4);
-      break;
-    case 'golden_crown':
-      context.moveTo(-0.42, -0.18);
-      context.lineTo(-0.28, 0.3);
-      context.lineTo(0.28, 0.3);
-      context.lineTo(0.42, -0.18);
-      context.lineTo(0.16, -0.02);
-      context.lineTo(0, -0.42);
-      context.lineTo(-0.16, -0.02);
-      context.closePath();
-      break;
-    case 'ladder':
-      context.moveTo(-0.3, -0.46);
-      context.lineTo(-0.3, 0.46);
-      context.moveTo(0.3, -0.46);
-      context.lineTo(0.3, 0.46);
-      for (let rung = 0; rung < 5; rung += 1) {
-        const y = -0.38 + rung * 0.19;
-        context.moveTo(-0.3, y);
-        context.lineTo(0.3, y);
-      }
-      break;
-    case 'lock_key':
-      context.roundRect(-0.38, -0.06, 0.46, 0.4, 0.07);
-      context.arc(-0.15, -0.08, 0.16, Math.PI, 0);
-      context.moveTo(0.18, 0.12);
-      context.lineTo(0.45, 0.12);
-      context.lineTo(0.45, 0.26);
-      context.moveTo(0.34, 0.12);
-      context.lineTo(0.34, 0.23);
-      break;
-    case 'eye_focus':
-      context.ellipse(0, 0, 0.46, 0.27, 0, 0, Math.PI * 2);
-      context.arc(0, 0, 0.13, 0, Math.PI * 2);
-      context.moveTo(-0.48, -0.38);
-      context.lineTo(-0.48, -0.48);
-      context.lineTo(-0.36, -0.48);
-      context.moveTo(0.48, 0.38);
-      context.lineTo(0.48, 0.48);
-      context.lineTo(0.36, 0.48);
-      break;
-    case 'heart_pulse':
-      context.moveTo(0, 0.42);
-      context.bezierCurveTo(-0.6, 0.02, -0.42, -0.4, -0.15, -0.27);
-      context.lineTo(0, -0.12);
-      context.lineTo(0.15, -0.27);
-      context.bezierCurveTo(0.42, -0.4, 0.6, 0.02, 0, 0.42);
-      context.moveTo(-0.42, 0.02);
-      context.lineTo(-0.18, 0.02);
-      context.lineTo(-0.06, -0.12);
-      context.lineTo(0.07, 0.15);
-      context.lineTo(0.2, 0.02);
-      context.lineTo(0.42, 0.02);
-      break;
-    case 'target_bullseye':
-      for (const radius of [0.44, 0.28, 0.1]) context.arc(0, 0, radius, 0, Math.PI * 2);
-      context.moveTo(-0.05, 0.05);
-      context.lineTo(0.42, -0.42);
-      context.lineTo(0.2, -0.4);
-      break;
-    case 'storm_lightning':
-      context.arc(-0.12, -0.18, 0.23, Math.PI, 0);
-      context.arc(0.17, -0.14, 0.18, Math.PI, 0);
-      context.lineTo(0.39, 0.05);
-      context.lineTo(-0.38, 0.05);
-      context.closePath();
-      context.moveTo(0.08, 0.02);
-      context.lineTo(-0.12, 0.27);
-      context.lineTo(0.04, 0.27);
-      context.lineTo(-0.08, 0.48);
-      break;
-    case 'book_scroll':
-      context.moveTo(-0.4, -0.35);
-      context.quadraticCurveTo(-0.18, -0.42, 0, -0.27);
-      context.quadraticCurveTo(0.18, -0.42, 0.4, -0.35);
-      context.lineTo(0.4, 0.36);
-      context.quadraticCurveTo(0.18, 0.28, 0, 0.42);
-      context.quadraticCurveTo(-0.18, 0.28, -0.4, 0.36);
-      context.closePath();
-      context.moveTo(0, -0.27);
-      context.lineTo(0, 0.4);
-      context.moveTo(-0.3, -0.14);
-      context.lineTo(-0.12, -0.1);
-      context.moveTo(0.12, -0.1);
-      context.lineTo(0.3, -0.14);
-      break;
-    default:
-      break;
-  }
-}
+  context.arc(sunX, sunY, 180, 0, Math.PI * 2);
+  context.fill();
 
-function drawElement(context, element, sceneIndex, elementIndex, timeSeconds) {
-  const phase = sceneIndex * 0.9 + elementIndex * 1.4;
-  const pulse = element.animation === 'pulse' ? 1 + Math.sin(timeSeconds * 2.4 + phase) * 0.08 : 1;
-  const bob = element.animation === 'float' ? Math.sin(timeSeconds * 1.8 + phase) * 8 : 0;
-  const shake = element.animation === 'shake' ? Math.sin(timeSeconds * 8 + phase) * 4 : 0;
-  const rotation = element.animation === 'orbit' || element.animation === 'spin'
-    ? timeSeconds * (element.animation === 'spin' ? 0.5 : 0.16)
-    : 0;
-  const size = (element.size / 100) * WIDTH * pulse;
-  context.save();
-  context.translate(element.x * WIDTH / 100 + shake, element.y * HEIGHT / 100 + bob);
-  context.rotate(rotation);
-  context.scale(size / 2, size / 2);
-  context.strokeStyle = element.color;
-  context.fillStyle = element.color;
-  context.lineWidth = 0.065;
-  context.lineJoin = 'round';
-  context.lineCap = 'round';
-  drawIcon(context, element.icon);
+  context.fillStyle = '#101B27';
+  context.beginPath();
+  context.moveTo(360, HEIGHT);
+  context.lineTo(466, horizon);
+  context.lineTo(574, horizon);
+  context.lineTo(720, HEIGHT);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = rgba(colors[2], 0.58);
+  context.lineWidth = 6;
+  context.beginPath();
+  context.moveTo(414, HEIGHT);
+  context.lineTo(500, horizon + 38);
+  context.moveTo(618, HEIGHT);
+  context.lineTo(550, horizon + 38);
   context.stroke();
-  context.restore();
-}
 
-function drawCallout(context, scene, timeSeconds) {
-  if (!scene.callout?.text) return;
-  const hero = scene.actors.find((actor) => actor.highlight) ?? scene.actors[0];
-  const x = hero.x * WIDTH / 100;
-  const y = Math.max(80, hero.y * HEIGHT / 100 - 160 + Math.sin(timeSeconds * 2) * 5);
-  context.save();
-  context.font = '700 22px Arial';
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  const text = scene.callout.text.toLocaleUpperCase();
-  const boxWidth = Math.min(290, context.measureText(text).width + 30);
-  const left = Math.max(12, Math.min(WIDTH - boxWidth - 12, x - boxWidth / 2));
-  context.fillStyle = '#090D14C9';
-  context.strokeStyle = scene.backdrop.colors[2];
+  for (let index = 0; index < 10; index += 1) {
+    const x = 25 + index * 48;
+    const scale = 0.74 + (index % 4) * 0.1;
+    const offset = Math.sin(localTime * 0.8 + index) * 4;
+    drawCrowdFigure(context, x, 1085 + offset, scale, index % 3 === 0 ? '#152431' : '#1D2A36');
+  }
+
+  const heroX = 496 + progress * 92;
+  drawGlow(context, heroX, 846 - progress * 218, 210, colors[2], 0.34);
+  drawCrowdFigure(context, heroX, 1040 - progress * 205, 1.38, '#F8D17A', true);
+  context.strokeStyle = rgba('#FFE6A2', 0.34);
   context.lineWidth = 2;
+  for (let index = 0; index < 6; index += 1) {
+    context.beginPath();
+    context.moveTo(500 + index * 12, 520);
+    context.lineTo(470 + index * 18, 900);
+    context.stroke();
+  }
+}
+
+function drawKey(context, x, y, size, color) {
+  context.save();
+  context.translate(x, y);
+  context.rotate(-0.15);
+  context.strokeStyle = color;
+  context.lineWidth = 13;
+  context.lineCap = 'round';
   context.beginPath();
-  context.roundRect(left, y - 22, boxWidth, 44, 14);
-  context.fill();
+  context.arc(-14 * size, 0, 26 * size, 0, Math.PI * 2);
+  context.moveTo(10 * size, 0);
+  context.lineTo(74 * size, 0);
+  context.lineTo(74 * size, 23 * size);
+  context.moveTo(52 * size, 0);
+  context.lineTo(52 * size, 17 * size);
   context.stroke();
-  context.fillStyle = '#FFF4D6';
-  context.fillText(text, left + boxWidth / 2, y, boxWidth - 20);
   context.restore();
 }
 
-function wrapCanvasText(context, text, maxWidth) {
+function drawHiddenTruth(context, colors, localTime) {
+  context.fillStyle = '#080D16';
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+  context.strokeStyle = '#273444';
+  context.lineWidth = 22;
+  const walls = [
+    [0, 300, 235, 300], [365, 300, 720, 300], [235, 300, 235, 520],
+    [480, 300, 480, 540], [235, 520, 430, 520], [565, 520, 720, 520],
+    [0, 760, 155, 760], [315, 760, 565, 760], [155, 760, 155, 980],
+    [565, 760, 565, 1010], [155, 980, 380, 980], [490, 1010, 720, 1010],
+  ];
+  walls.forEach(([x1, y1, x2, y2]) => {
+    context.beginPath();
+    context.moveTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.stroke();
+  });
+  const targetX = 355 + Math.sin(localTime * 0.55) * 72;
+  const targetY = 877;
+  const sweepAngle = localTime * 0.62 - 0.9;
+  context.save();
+  context.globalAlpha = 0.2;
+  context.fillStyle = colors[2];
+  context.beginPath();
+  context.moveTo(360, 185);
+  context.lineTo(360 + Math.cos(sweepAngle - 0.32) * 1000, 185 + Math.sin(sweepAngle - 0.32) * 1000);
+  context.lineTo(360 + Math.cos(sweepAngle + 0.32) * 1000, 185 + Math.sin(sweepAngle + 0.32) * 1000);
+  context.closePath();
+  context.fill();
+  context.restore();
+
+  const spotlight = context.createRadialGradient(targetX, targetY, 4, targetX, targetY, 230);
+  spotlight.addColorStop(0, rgba('#FFF0B7', 0.72));
+  spotlight.addColorStop(0.42, rgba(colors[2], 0.3));
+  spotlight.addColorStop(1, rgba(colors[2], 0));
+  context.fillStyle = spotlight;
+  context.fillRect(targetX - 230, targetY - 230, 460, 460);
+  drawGlow(context, targetX, targetY, 155, colors[2], 0.48);
+  drawKey(context, targetX - 30, targetY + 10, 1.25, '#FFE6A2');
+
+  context.strokeStyle = rgba('#F4D591', 0.58);
+  context.lineWidth = 5;
+  context.beginPath();
+  context.arc(targetX, targetY, 156, 0.1, Math.PI * 1.8);
+  context.stroke();
+}
+
+function drawSteppingStones(context, colors, progress, localTime) {
+  const steps = [];
+  for (let index = 0; index < 6; index += 1) {
+    const x = 70 + index * 104;
+    const y = 1000 - index * 142;
+    steps.push({ x, y });
+    const depth = 60;
+    const top = context.createLinearGradient(x, y - 88, x + 135, y + 35);
+    top.addColorStop(0, index % 2 === 0 ? '#355368' : '#29465D');
+    top.addColorStop(1, '#14283A');
+    context.fillStyle = top;
+    context.beginPath();
+    context.moveTo(x, y - 88);
+    context.lineTo(x + 128, y - 88);
+    context.lineTo(x + 165, y - 47);
+    context.lineTo(x + 34, y - 47);
+    context.closePath();
+    context.fill();
+    context.fillStyle = '#142534';
+    context.beginPath();
+    context.moveTo(x + 34, y - 47);
+    context.lineTo(x + 165, y - 47);
+    context.lineTo(x + 165, y + depth);
+    context.lineTo(x + 34, y + depth);
+    context.closePath();
+    context.fill();
+    context.strokeStyle = rgba(colors[2], 0.4);
+    context.lineWidth = 3;
+    context.stroke();
+  }
+
+  const stepPosition = progress * (steps.length - 1);
+  const fromIndex = Math.floor(stepPosition);
+  const toIndex = Math.min(steps.length - 1, fromIndex + 1);
+  const fraction = stepPosition - fromIndex;
+  const from = steps[fromIndex];
+  const to = steps[toIndex];
+  const orbX = from.x + 82 + (to.x - from.x) * fraction;
+  const orbY = from.y - 112 + (to.y - from.y) * fraction;
+  for (let index = 0; index < 6; index += 1) {
+    const trailX = orbX - index * 37;
+    const trailY = orbY + index * 48 + Math.sin(localTime * 2 + index) * 12;
+    context.beginPath();
+    context.fillStyle = rgba(colors[2], 0.62 - index * 0.08);
+    context.arc(trailX, trailY, 5 - index * 0.45, 0, Math.PI * 2);
+    context.fill();
+  }
+  drawGlow(context, orbX, orbY, 120, colors[2], 0.45);
+  const orb = context.createRadialGradient(orbX - 13, orbY - 16, 3, orbX, orbY, 41);
+  orb.addColorStop(0, '#FFF7D8');
+  orb.addColorStop(0.42, '#FFD578');
+  orb.addColorStop(1, '#C77932');
+  context.fillStyle = orb;
+  context.beginPath();
+  context.arc(orbX, orbY, 40, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawDualPaths(context, colors, progress, localTime) {
+  const mountain = context.createLinearGradient(350, 460, 640, 800);
+  mountain.addColorStop(0, '#48677B');
+  mountain.addColorStop(1, '#12263A');
+  context.fillStyle = mountain;
+  context.beginPath();
+  context.moveTo(320, 770);
+  context.lineTo(470, 450);
+  context.lineTo(545, 580);
+  context.lineTo(610, 492);
+  context.lineTo(720, 815);
+  context.closePath();
+  context.fill();
+  drawGlow(context, 562, 470, 265, colors[2], 0.4);
+
+  context.fillStyle = '#0A1522';
+  context.fillRect(0, 820, WIDTH, 460);
+  context.lineCap = 'round';
+  context.strokeStyle = '#39414A';
+  context.lineWidth = 126;
+  context.beginPath();
+  context.moveTo(360, 1270);
+  context.bezierCurveTo(340, 1080, 130, 1020, 150, 870);
+  context.bezierCurveTo(166, 754, 315, 765, 329, 891);
+  context.stroke();
+  context.strokeStyle = '#8A5E4A';
+  context.lineWidth = 9;
+  context.beginPath();
+  context.arc(241, 878, 96, 0.3, Math.PI * 1.8);
+  context.stroke();
+
+  context.strokeStyle = '#D8C48F';
+  context.lineWidth = 96;
+  context.beginPath();
+  context.moveTo(360, 1270);
+  context.bezierCurveTo(394, 1060, 465, 960, 463, 815);
+  context.bezierCurveTo(459, 705, 525, 649, 568, 585);
+  context.stroke();
+  context.strokeStyle = rgba(colors[2], 0.85);
+  context.lineWidth = 7;
+  context.beginPath();
+  context.moveTo(360, 1270);
+  context.bezierCurveTo(394, 1060, 465, 960, 463, 815);
+  context.bezierCurveTo(459, 705, 525, 649, 568, 585);
+  context.stroke();
+
+  for (let index = 0; index < 5; index += 1) {
+    const x = 445 + index * 25;
+    const y = 911 - index * 55;
+    context.strokeStyle = rgba('#F6D991', 0.48);
+    context.lineWidth = 5;
+    context.beginPath();
+    context.moveTo(x - 55, y + 28);
+    context.lineTo(x + 54, y - 25);
+    context.stroke();
+  }
+
+  const markerX = 360 + 112 * progress;
+  const markerY = 1200 - 530 * progress;
+  drawGlow(context, markerX, markerY, 105, colors[2], 0.55);
+  context.fillStyle = '#FFF1C7';
+  context.beginPath();
+  context.arc(markerX, markerY, 19, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = rgba(colors[2], 0.62);
+  context.lineWidth = 3;
+  context.beginPath();
+  context.arc(241, 878, 115 + Math.sin(localTime * 2) * 6, 0, Math.PI * 2);
+  context.stroke();
+}
+
+function wrapText(context, text, maxWidth) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
   const lines = [];
   let line = '';
-  for (const word of text.trim().split(/\s+/u).filter(Boolean)) {
+  for (const word of words) {
     const candidate = line ? `${line} ${word}` : word;
     if (line && context.measureText(candidate).width > maxWidth) {
       lines.push(line);
@@ -825,273 +826,394 @@ function wrapCanvasText(context, text, maxWidth) {
   return lines;
 }
 
-function drawHookCard(context, text) {
-  if (!text) return;
+function drawHookBanner(context, text) {
+  const hook = String(text || '').trim();
+  if (!hook) return;
   context.save();
-  context.font = '700 55px Arial';
-  const lines = wrapCanvasText(context, text, 590);
-  const lineHeight = 62;
-  const centerY = 445;
-  context.fillStyle = 'rgba(0, 0, 0, 0.7)';
-  context.fillRect(36, 345, 648, 200);
+  context.font = 'bold 47px Arial';
+  const lines = wrapText(context, hook, 590).slice(0, 2);
+  const height = 68 + lines.length * 55;
+  const top = 72;
+  context.fillStyle = 'rgba(5, 11, 19, 0.78)';
+  context.strokeStyle = 'rgba(255, 215, 126, 0.66)';
+  context.lineWidth = 3;
+  context.beginPath();
+  context.roundRect(35, top, 650, height, 24);
+  context.fill();
+  context.stroke();
+  context.fillStyle = '#FFF0C8';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.lineJoin = 'round';
-  context.lineWidth = 3;
-  context.strokeStyle = '#000000';
-  context.fillStyle = '#FFE600';
-  context.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  context.shadowOffsetX = 3;
-  context.shadowOffsetY = 4;
-  const firstLineY = centerY - ((lines.length - 1) * lineHeight) / 2;
-  lines.forEach((line, index) => {
-    const y = firstLineY + index * lineHeight;
-    context.strokeText(line, WIDTH / 2, y, 600);
-    context.fillText(line, WIDTH / 2, y, 600);
-  });
+  lines.forEach((line, index) => context.fillText(line, WIDTH / 2, top + 39 + index * 55));
   context.restore();
 }
 
 function drawCaption(context, text) {
-  if (!text) return;
+  const caption = String(text || '').trim();
+  if (!caption) return;
   context.save();
-  context.font = '700 58px Arial';
-  const lines = wrapCanvasText(context, text, WIDTH - 80);
-  const lineHeight = 64;
-  const centerY = HEIGHT - 250;
+  context.font = 'bold 60px Arial';
+  const lines = wrapText(context, caption, 650).slice(0, 2);
+  const lineHeight = 72;
+  const height = lines.length * lineHeight + 48;
+  const top = HEIGHT - height - 90;
+  context.fillStyle = 'rgba(3, 8, 15, 0.82)';
+  context.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  context.lineWidth = 2;
+  context.beginPath();
+  context.roundRect(28, top, WIDTH - 56, height, 22);
+  context.fill();
+  context.stroke();
+  context.fillStyle = '#FFFFFF';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.lineJoin = 'round';
-  context.lineWidth = 6;
-  context.strokeStyle = '#000000';
-  context.fillStyle = '#FFFFFF';
-  const firstLineY = centerY - ((lines.length - 1) * lineHeight) / 2;
   lines.forEach((line, index) => {
-    const y = firstLineY + index * lineHeight;
-    context.strokeText(line, WIDTH / 2, y, WIDTH - 80);
-    context.fillText(line, WIDTH / 2, y, WIDTH - 80);
+    context.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+    context.lineWidth = 8;
+    context.strokeText(line, WIDTH / 2, top + 24 + lineHeight * (index + 0.5), 650);
+    context.fillStyle = '#FFFFFF';
+    context.fillText(line, WIDTH / 2, top + 24 + lineHeight * (index + 0.5), 650);
   });
   context.restore();
 }
 
+function renderSceneCanvas(scene, localTime, duration, options = {}) {
+  const { canvas, context, colors, progress } = createSceneContext(scene, localTime, duration);
+  switch (scene.composition) {
+    case 'mind_filter':
+      drawMindFilter(context, colors, localTime);
+      break;
+    case 'evidence_scale':
+      drawEvidenceScale(context, colors, localTime);
+      break;
+    case 'crowd_vs_one':
+      drawCrowdVsOne(context, colors, progress, localTime);
+      break;
+    case 'hidden_truth_spotlight':
+      drawHiddenTruth(context, colors, localTime);
+      break;
+    case 'stepping_stones':
+      drawSteppingStones(context, colors, progress, localTime);
+      break;
+    case 'dual_paths':
+      drawDualPaths(context, colors, progress, localTime);
+      break;
+    default:
+      throw new Error(`Unsupported cinematic composition: ${scene.composition}`);
+  }
+
+  const storyTime = safeNumber(options.storyTime, localTime);
+  if (options.hookText && storyTime < 2) drawHookBanner(context, options.hookText);
+  const caption = options.captions?.find((cue) => storyTime >= cue.start && storyTime < cue.end);
+  if (caption) drawCaption(context, caption.text);
+  return canvas;
+}
+
 export function renderVectorSceneFrame(
   scene,
-  sceneIndex,
-  timeSeconds,
-  durationSeconds,
-  quality = FRAME_JPEG_QUALITY,
+  sceneIndex = 0,
+  localTime = 0,
+  duration = 6,
+  quality = FRAME_QUALITY,
   overlays = {},
 ) {
-  if (!scene || !scene.backdrop || !Array.isArray(scene.actors) || scene.actors.length === 0) {
-    throw new Error('A vector scene requires a backdrop and at least one actor.');
+  if (!scene || !CINEMATIC_COMPOSITIONS.includes(scene.composition)) {
+    throw new Error('A supported cinematic composition is required to render a frame');
   }
-  if (!Number.isInteger(sceneIndex) || sceneIndex < 0) {
-    throw new Error('Vector scene index must be a non-negative integer.');
+  const colors = scene.backdrop?.colors;
+  if (!Array.isArray(colors) || colors.length !== 3 || !colors.every(isHexColor)) {
+    throw new Error('A valid three-color backdrop palette is required to render a frame');
   }
-  if (
-    !Number.isFinite(timeSeconds) ||
-    timeSeconds < 0 ||
-    !Number.isFinite(durationSeconds) ||
-    durationSeconds <= 0 ||
-    !Number.isInteger(quality) ||
-    quality < 10 ||
-    quality > 100
-  ) {
-    throw new Error('Vector scene time, duration, and JPEG quality must be valid positive values.');
-  }
-  const canvas = createCanvas(WIDTH, HEIGHT);
-  const context = canvas.getContext('2d');
-  drawBackdrop(context, scene, sceneIndex, timeSeconds);
-  for (const connector of scene.connectors ?? []) drawConnector(context, connector, timeSeconds);
-  for (const [index, element] of (scene.elements ?? []).entries()) {
-    drawElement(context, element, sceneIndex, index, timeSeconds);
-  }
-  for (const [index, actor] of scene.actors.entries()) {
-    drawActor(context, actor, index, sceneIndex, timeSeconds);
-  }
-  drawCallout(context, scene, timeSeconds);
-  if (overlays.hookText) drawHookCard(context, overlays.hookText);
-  if (overlays.caption) drawCaption(context, overlays.caption);
-  return canvas.toBuffer('image/jpeg', quality);
+  const safeDuration = Math.max(0.001, safeNumber(duration, 6));
+  const canvas = renderSceneCanvas(
+    { ...scene, backdrop: { ...scene.backdrop, colors } },
+    Math.max(0, safeNumber(localTime)),
+    safeDuration,
+    overlays,
+  );
+  return canvas.toBuffer(
+    'image/jpeg',
+    Math.max(10, Math.min(90, Math.round(safeNumber(quality, FRAME_QUALITY)))),
+  );
 }
 
-export async function createVectorSceneFrames({
-  scene,
-  sceneIndex,
-  durationSeconds,
-  workDirectory,
-  frameRate = CINEMATIC_FRAME_RATE,
-}) {
-  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    throw new Error('Vector scene duration must be a positive finite number.');
-  }
-  if (!Number.isInteger(frameRate) || frameRate < 1 || frameRate > 24) {
-    throw new Error('Vector scene frame rate must be an integer between 1 and 24.');
-  }
-  await mkdir(workDirectory, { recursive: true });
-  const frameCount = Math.max(1, Math.ceil(durationSeconds * frameRate));
-  const pattern = path.join(workDirectory, `vector-scene-${sceneIndex}-%06d.jpg`);
-  for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-    const framePath = path.join(
-      workDirectory,
-      `vector-scene-${sceneIndex}-${String(frameIndex).padStart(6, '0')}.jpg`,
-    );
-    await writeFile(
-      framePath,
-      renderVectorSceneFrame(scene, sceneIndex, frameIndex / frameRate, durationSeconds),
-    );
-  }
-  return { mediaPath: pattern, mediaType: 'frames', frameRate };
-}
-
-async function createVectorStoryFrames(scenes, durationSeconds, workDirectory, { captions, hookText }) {
-  const frameCount = Math.ceil(durationSeconds * CINEMATIC_FRAME_RATE);
-  if (frameCount < 1 || frameCount > MAX_STORY_FRAMES) {
-    throw new Error(`Vector story is limited to ${MAX_STORY_FRAMES} total keyframes.`);
-  }
-  const mediaPath = path.join(workDirectory, 'vector-story-%06d.jpg');
-  let totalBytes = 0;
-  let sceneIndex = 0;
-  for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
-    const storyTime = frameIndex / CINEMATIC_FRAME_RATE;
-    while (sceneIndex < scenes.length - 1 && storyTime >= scenes[sceneIndex].end) {
-      sceneIndex += 1;
-    }
-    const scene = scenes[sceneIndex];
-    const framePath = path.join(workDirectory, `vector-story-${String(frameIndex).padStart(6, '0')}.jpg`);
-    const caption = captions.find((cue) => storyTime >= cue.start && storyTime < cue.end)?.text;
-    const overlays = {
-      caption,
-      hookText: storyTime < 2 ? hookText : '',
-    };
-    let frame = renderVectorSceneFrame(
-      scene,
-      sceneIndex,
-      Math.max(0, storyTime - scene.start),
-      scene.end - scene.start,
-      FRAME_JPEG_QUALITY,
-      overlays,
-    );
-    if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
-      frame = renderVectorSceneFrame(
-        scene,
-        sceneIndex,
-        Math.max(0, storyTime - scene.start),
-        scene.end - scene.start,
-        18,
-        overlays,
-      );
-    }
-    if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
-      throw new Error('Vector story exceeded the 5 MB temporary frame budget.');
-    }
-    totalBytes += frame.length;
-    await writeFile(framePath, frame);
-    if (frameIndex % CINEMATIC_FRAME_RATE === CINEMATIC_FRAME_RATE - 1) {
-      global.gc?.();
-    }
-  }
-  return {
-    mediaPath,
-    mediaType: 'frames',
-    frameRate: CINEMATIC_FRAME_RATE,
-    frameCount,
-    frameBytes: totalBytes,
-  };
-}
-
-function splitCaptionBeats(subtitleBeats) {
+export function splitCaptionBeats(subtitleBeats = []) {
+  if (!Array.isArray(subtitleBeats)) return [];
   const cues = [];
-  for (const beat of subtitleBeats) {
-    const words = beat.text.trim().split(/\s+/u).filter(Boolean);
-    const groupCount = Math.ceil(words.length / 3);
-    const duration = beat.end - beat.start;
-    for (let index = 0; index < groupCount; index += 1) {
+  const sortedBeats = subtitleBeats
+    .filter((beat) => beat && typeof beat.text === 'string')
+    .map((beat) => ({
+      start: safeNumber(beat.start, Number.NaN),
+      end: safeNumber(beat.end, Number.NaN),
+      text: beat.text.trim(),
+    }))
+    .filter((beat) => Number.isFinite(beat.start) && Number.isFinite(beat.end) && beat.end > beat.start)
+    .sort((left, right) => left.start - right.start);
+
+  for (const beat of sortedBeats) {
+    const words = beat.text.split(/\s+/).filter(Boolean);
+    const wordDuration = (beat.end - beat.start) / Math.max(1, words.length);
+    words.forEach((word, index) => {
       cues.push({
-        text: words.slice(index * 3, (index + 1) * 3).join(' '),
-        start: beat.start + (duration * index) / groupCount,
-        end: beat.start + (duration * (index + 1)) / groupCount,
+        start: beat.start + wordDuration * index,
+        end: index === words.length - 1 ? beat.end : beat.start + wordDuration * (index + 1),
+        text: word,
       });
-    }
+    });
   }
   return cues;
 }
 
-function formatAssTime(seconds) {
-  const centiseconds = Math.max(0, Math.round(seconds * 100));
-  const hours = Math.floor(centiseconds / 360000);
-  const minutes = Math.floor((centiseconds % 360000) / 6000);
-  const wholeSeconds = Math.floor((centiseconds % 6000) / 100);
-  const fraction = centiseconds % 100;
-  return `${hours}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(fraction).padStart(2, '0')}`;
-}
-
-function escapeAssText(text) {
-  return text
-    .replace(/\\/g, '\\\\')
-    .replace(/\{/g, '\\{')
-    .replace(/\}/g, '\\}')
-    .replace(/\r?\n/g, '\\N');
-}
-
-export function createAssSubtitleContent(cues, sceneStart = 0, sceneEnd = Number.POSITIVE_INFINITY) {
-  const dialogue = cues.flatMap((cue) => {
-    const start = Math.max(cue.start, sceneStart) - sceneStart;
-    const end = Math.min(cue.end, sceneEnd) - sceneStart;
-    if (end <= start) return [];
-    return [`Dialogue: 0,${formatAssTime(start)},${formatAssTime(end)},Caption,,0,0,0,,${escapeAssText(cue.text)}`];
-  });
-  return [
+export function createAssSubtitleContent(subtitleBeats = [], clipStart = 0, clipEnd = Number.POSITIVE_INFINITY, options = {}) {
+  const width = Math.max(1, safeNumber(options.width, WIDTH));
+  const height = Math.max(1, safeNumber(options.height, HEIGHT));
+  const fontSize = Math.max(12, safeNumber(options.fontSize, 58));
+  const marginV = Math.max(0, safeNumber(options.marginV, 250));
+  const start = Math.max(0, safeNumber(clipStart));
+  const end = Number.isFinite(Number(clipEnd)) ? Number(clipEnd) : Number.POSITIVE_INFINITY;
+  const cues = splitCaptionBeats(subtitleBeats)
+    .filter((cue) => cue.end > start && cue.start < end)
+    .map((cue) => ({
+      start: Math.max(0, Math.max(cue.start, start) - start),
+      end: Math.max(0, Math.min(cue.end, end) - start),
+      text: cue.text,
+    }));
+  const formatTime = (seconds) => {
+    const centiseconds = Math.max(0, Math.round(seconds * 100));
+    const hours = Math.floor(centiseconds / 360000);
+    const minutes = Math.floor((centiseconds % 360000) / 6000);
+    const remaining = centiseconds % 6000;
+    const wholeSeconds = Math.floor(remaining / 100);
+    const fraction = remaining % 100;
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(fraction).padStart(2, '0')}`;
+  };
+  const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
-    `PlayResX: ${WIDTH}`,
-    `PlayResY: ${HEIGHT}`,
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    'WrapStyle: 2',
     'ScaledBorderAndShadow: yes',
-    'WrapStyle: 0',
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    'Style: Caption,Arial,58,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,3,2,2,40,40,250,1',
+    `Style: Caption,Arial,${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&HAA000000,-1,0,0,0,100,100,0,0,1,3,1,2,48,48,${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    ...dialogue,
-    '',
-  ].join('\n');
+  ];
+  const events = cues.map((cue) => (
+    `Dialogue: 0,${formatTime(cue.start)},${formatTime(cue.end)},Caption,,0,0,0,,${cue.text.replace(/[{}]/g, '\\$&')}`
+  ));
+  return `${header.concat(events).join('\n')}\n`;
+}
+
+function frameBoundaries(segments, durationSeconds) {
+  const totalFrames = Math.ceil(durationSeconds * FPS);
+  return segments.map((scene, index) => ({
+    startFrame: Math.round(scene.start * FPS),
+    endFrame: index === segments.length - 1
+      ? totalFrames
+      : Math.round(scene.end * FPS),
+  }));
+}
+
+async function createVectorStoryFrames({
+  segments,
+  subtitleBeats,
+  hookText,
+  tempDir,
+  durationSeconds,
+}) {
+  if (!segments.length) return [];
+  const captions = splitCaptionBeats(subtitleBeats);
+  const boundaries = frameBoundaries(segments, durationSeconds);
+  const totalFrames = boundaries.reduce((total, boundary) => total + boundary.endFrame - boundary.startFrame, 0);
+  if (totalFrames > MAX_STORY_FRAMES) {
+    throw new Error(`Cinematic render exceeds the ${MAX_STORY_FRAMES}-frame limit`);
+  }
+  await fs.mkdir(tempDir, { recursive: true });
+
+  const renderedScenes = [];
+  let totalBytes = 0;
+  for (let sceneIndex = 0; sceneIndex < segments.length; sceneIndex += 1) {
+    const scene = segments[sceneIndex];
+    const boundary = boundaries[sceneIndex];
+    const frameCount = boundary.endFrame - boundary.startFrame;
+    if (frameCount <= 0) throw new Error(`Cinematic scene ${sceneIndex + 1} has no frames`);
+    const mediaPath = path.join(tempDir, `vector-story-${sceneIndex}-%06d.jpg`);
+
+    for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
+      const globalFrame = boundary.startFrame + frameIndex;
+      const storyTime = globalFrame / FPS;
+      const localTime = Math.max(0, storyTime - scene.start);
+      let frame = renderVectorSceneFrame(
+        scene,
+        sceneIndex,
+        localTime,
+        scene.end - scene.start,
+        FRAME_QUALITY,
+        { storyTime, captions, hookText },
+      );
+      if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+        frame = renderVectorSceneFrame(
+          scene,
+          sceneIndex,
+          localTime,
+          scene.end - scene.start,
+          16,
+          { storyTime, captions, hookText },
+        );
+      }
+      if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+        throw new Error(`Cinematic story frames exceed the ${MAX_TEMP_FRAME_BYTES}-byte temporary-frame budget`);
+      }
+      const framePath = path.join(
+        tempDir,
+        `vector-story-${sceneIndex}-${String(frameIndex).padStart(6, '0')}.jpg`,
+      );
+      await fs.writeFile(framePath, frame);
+      totalBytes += frame.length;
+    }
+
+    renderedScenes.push({
+      ...scene,
+      mediaPath,
+      mediaType: 'frames',
+      frameRate: FPS,
+      frameCount,
+      frameBytes: totalBytes,
+      cameraMotion: false,
+      overlaysBaked: true,
+    });
+  }
+
+  console.info('[visuals] Cinematic story frames rendered', {
+    sceneCount: renderedScenes.length,
+    frameCount: totalFrames,
+    frameBytes: totalBytes,
+    durationSeconds,
+  });
+  return renderedScenes;
+}
+
+export async function createVectorSceneFrames(
+  scenes,
+  tempDir,
+  durationSeconds,
+  subtitleBeats = [],
+  hookText = '',
+) {
+  const duration = Math.max(0.001, safeNumber(durationSeconds, 0.001));
+  const segments = Array.isArray(scenes) ? scenes : [];
+  return createVectorStoryFrames({
+    segments,
+    subtitleBeats,
+    hookText,
+    tempDir,
+    durationSeconds: duration,
+  });
 }
 
 export async function createCinematicVisuals({
   script,
   durationSeconds,
-  subtitleBeats,
   visualMood,
-  sceneCode,
+  subtitleBeats = [],
+  hookText = '',
+  tempDir,
   workDirectory,
-  hookText,
+  sceneCode,
+  generateSceneCode,
 }) {
-  await mkdir(workDirectory, { recursive: true });
+  const startedAt = Date.now();
   const narrationSegments = createNarrationSegments(script, durationSeconds, subtitleBeats);
-  const normalizedScenes = normalizeSceneCode(sceneCode, durationSeconds, narrationSegments);
-  const storyScenes = normalizedScenes ?? createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats);
-  if (!normalizedScenes && sceneCode) {
-    console.warn('[visuals] Gemini returned invalid scene code; using keyword-driven story visuals.');
+  if (!narrationSegments.length) throw new Error('A script and positive duration are required for cinematic visuals');
+
+  const outputDirectory = tempDir || workDirectory;
+  if (!outputDirectory) throw new Error('A temporary directory is required to render cinematic visuals');
+  let scenePlan = normalizeSceneCode(sceneCode, script, durationSeconds, visualMood, subtitleBeats);
+  if (!scenePlan && typeof generateSceneCode === 'function') {
+    try {
+      const candidate = await generateSceneCode({
+        script,
+        durationSeconds,
+        visualMood,
+        subtitleBeats,
+        narrationSegments,
+      });
+      scenePlan = normalizeSceneCode(candidate, script, durationSeconds, visualMood, subtitleBeats);
+    } catch (error) {
+      console.warn(
+        `[visuals] Gemini cinematic scene generation failed; using story-aware fallback: ${error.message}`,
+      );
+    }
   }
-  const captions = splitCaptionBeats(subtitleBeats);
-  const rendered = await createVectorStoryFrames(storyScenes, durationSeconds, workDirectory, {
-    captions,
+
+  if (!scenePlan) {
+    scenePlan = createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats);
+  }
+
+  const scenes = await createVectorStoryFrames({
+    segments: scenePlan,
+    subtitleBeats,
     hookText,
+    tempDir: outputDirectory,
+    durationSeconds,
   });
   return {
-    scenes: [{
-      ...rendered,
-      start: 0,
-      end: durationSeconds,
-      cameraMotion: false,
-      overlaysBaked: true,
-    }],
-    storyScenes,
-    captions: { cues: captions },
+    scenes,
+    captions: { cues: splitCaptionBeats(subtitleBeats) },
+    generatedSceneCode: scenePlan,
+    renderDurationMs: Date.now() - startedAt,
   };
 }
 
-export { splitCaptionBeats };
+export async function createCaptionOverlayFrames({
+  backgroundPath,
+  subtitleBeats = [],
+  durationSeconds,
+  hookText = '',
+  tempDir,
+}) {
+  const image = await loadImage(backgroundPath);
+  const captions = splitCaptionBeats(subtitleBeats);
+  const totalFrames = Math.ceil(Math.max(0.001, safeNumber(durationSeconds, 0.001)) * FPS);
+  if (totalFrames > MAX_STORY_FRAMES) {
+    throw new Error(`Caption overlay exceeds the ${MAX_STORY_FRAMES}-frame limit`);
+  }
+  await fs.mkdir(tempDir, { recursive: true });
+  let totalBytes = 0;
+  const mediaPath = path.join(tempDir, 'caption-overlay-%06d.jpg');
+
+  for (let frameIndex = 0; frameIndex < totalFrames; frameIndex += 1) {
+    const storyTime = frameIndex / FPS;
+    const canvas = createCanvas(WIDTH, HEIGHT);
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, WIDTH, HEIGHT);
+    if (hookText && storyTime < 2) drawHookBanner(context, hookText);
+    const caption = captions.find((cue) => storyTime >= cue.start && storyTime < cue.end);
+    if (caption) drawCaption(context, caption.text);
+    let frame = canvas.toBuffer('image/jpeg', FRAME_QUALITY);
+    if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+      frame = canvas.toBuffer('image/jpeg', 12);
+    }
+    if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+      throw new Error(`Caption overlay frames exceed the ${MAX_TEMP_FRAME_BYTES}-byte temporary-frame budget`);
+    }
+    await fs.writeFile(
+      path.join(tempDir, `caption-overlay-${String(frameIndex).padStart(6, '0')}.jpg`),
+      frame,
+    );
+    totalBytes += frame.length;
+  }
+
+  return {
+    mediaPath,
+    mediaType: 'frames',
+    frameRate: FPS,
+    frameCount: totalFrames,
+    frameBytes: totalBytes,
+    overlaysBaked: true,
+  };
+}
