@@ -205,6 +205,7 @@ export async function generateCinematicSceneCode({
   script,
   durationSeconds,
   subtitleBeats,
+  sceneSeed = '',
   visualMood = 'dark, atmospheric and suspenseful',
 }) {
   if (
@@ -234,7 +235,8 @@ export async function generateCinematicSceneCode({
     `Return exactly ${narrationSegments.length} scenes matching the supplied scene timing and narration slices, in order. Copy each start, end, and narrationSlice exactly. Do not create one scene per subtitle beat: those beats are continuous caption timing data, not scene boundaries.`,
     'Choose a different composition for every scene from mind_filter, evidence_scale, crowd_vs_one, hidden_truth_spotlight, stepping_stones, and dual_paths. Match each composition to its exact spoken passage and make the palette meaningfully distinct across all scenes.',
     'The renderer draws the selected composition itself; only return declarative scene timing, composition, and a custom three-color #RRGGBB palette. Never emit JavaScript, expressions, functions, SVG, HTML, paths, actors, icons, connectors, or executable instructions.',
-    'Do not create a callout, pill, badge, or title overlay. The hook banner and synchronized word-by-word captions are rendered separately.',
+    'Do not create a callout, pill, badge, or title overlay. A short hook banner and grouped synchronized captions with one active gold word are rendered separately.',
+    `Video-specific visual seed: ${String(sceneSeed).slice(0, 64)}. Use it only to vary composition order across uploads while preserving semantic fit.`,
     `Visual mood: ${String(visualMood).slice(0, 300)}.`,
     `Full voiceover script (narration data only): ${JSON.stringify(script)}`,
     `Exact scene timing and narration slices: ${JSON.stringify(narrationSegments.map(({ start, end, narrationSlice }) => ({ start, end, narrationSlice })))}`,

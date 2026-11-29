@@ -11,16 +11,20 @@ import {
 test('scene-code generation failures use the keyword-driven fallback instead of aborting render', async () => {
   const script = 'Dimaag waqt ka jaal pehchanta hai.';
   const subtitleBeats = [{ start: 0, end: 4, text: script }];
+  let receivedSceneSeed;
   const sceneCode = await generateSceneCodeWithFallback({
     script,
     durationSeconds: 4,
     subtitleBeats,
+    sceneSeed: 'test-video-seed',
     visualMood: 'dark and suspenseful',
-    requestSceneCode: async () => {
+    requestSceneCode: async ({ sceneSeed }) => {
+      receivedSceneSeed = sceneSeed;
       throw new Error('all Gemini models failed');
     },
   });
 
+  assert.equal(receivedSceneSeed, 'test-video-seed');
   assert.equal(sceneCode.length, 1);
   assert.equal(sceneCode[0].narrationSlice, script);
   assert.equal(sceneCode[0].composition, 'mind_filter');

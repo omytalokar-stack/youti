@@ -13,8 +13,10 @@ import {
   createFallbackPlan,
   createNarrationSegments,
   createVectorSceneFrames,
+  normalizeHookText,
   normalizeSceneCode,
   renderVectorSceneFrame,
+  selectSceneCompositionSequence,
   splitCaptionBeats,
 } from '../services/cinematicVisualService.js';
 
@@ -94,6 +96,33 @@ test('keyword fallback selects four distinct story-matched compositions without 
   assert.equal(new Set(scenes.map(({ backdrop }) => backdrop.colors.join(','))).size, 4);
 });
 
+test('scene composition order varies across consecutive video seeds without losing story matching', () => {
+  const { script, subtitleBeats } = createStory();
+  const scenes = createFallbackPlan(script, 24, 'dark', subtitleBeats);
+  const first = selectSceneCompositionSequence(scenes, 'video-seed-1');
+  const next = selectSceneCompositionSequence(scenes, 'video-seed-2', first);
+
+  assert.equal(first.length, 4);
+  assert.equal(new Set(first).size, 4);
+  assert.equal(new Set(next).size, 4);
+  assert.notDeepEqual(next, first);
+  const topicFits = [
+    ['crowd_vs_one', 'mind_filter'],
+    ['evidence_scale'],
+    ['hidden_truth_spotlight'],
+    ['stepping_stones', 'dual_paths'],
+  ];
+  assert.ok(next.every((composition, index) => topicFits[index].includes(composition)));
+});
+
+test('hook text is limited to 26 characters and four words without ellipsis truncation', () => {
+  const hook = normalizeHookText('SOCH BADLO AUR ZINDAGI KO PHIR SE BADLO... EXTRA WORD');
+
+  assert.ok(Array.from(hook).length <= 26);
+  assert.ok(hook.split(/\s+/u).length <= 4);
+  assert.doesNotMatch(hook, /\.{3}|…/u);
+});
+
 test('scene-code validation requires exact narration, timings, valid palettes, and unique compositions', () => {
   const { script, subtitleBeats } = createStory();
   const segments = createSceneCode(script, subtitleBeats);
@@ -124,10 +153,27 @@ test('all six full-frame compositions render distinct 720x1280 vector images', a
     backdrop: { colors: ['#08121D', '#243B53', '#E5AE69'] },
   }, index, 1, 6));
   const image = await loadImage(buffers[0]);
+  const seededA = renderVectorSceneFrame(
+    { composition: 'mind_filter', backdrop: { colors: ['#08121D', '#243B53', '#E5AE69'] } },
+    0,
+    1,
+    6,
+    24,
+    { sceneSeed: 'seed-a' },
+  );
+  const seededB = renderVectorSceneFrame(
+    { composition: 'mind_filter', backdrop: { colors: ['#08121D', '#243B53', '#E5AE69'] } },
+    0,
+    1,
+    6,
+    24,
+    { sceneSeed: 'seed-b' },
+  );
 
   assert.equal(image.width, 720);
   assert.equal(image.height, 1280);
   assert.equal(new Set(buffers.map((buffer) => buffer.toString('base64'))).size, 6);
+  assert.notDeepEqual(seededA, seededB);
   assert.equal(scenes.length, 4);
 });
 
@@ -158,7 +204,10 @@ test('24-second story renders four continuous, captioned scenes within the frame
     assert.equal(files.length, 192);
     assert.ok(totalBytes < 5_000_000, `Temporary frames used ${totalBytes} bytes`);
     assert.ok(elapsedMs < 15_000, `Synthetic scene render took ${elapsedMs.toFixed(0)}ms`);
-    assert.deepEqual(visuals.captions.cues.map(({ text }) => text), subtitleBeats.flatMap(({ text }) => text.split(/\s+/u)));
+    assert.deepEqual(
+      visuals.captions.cues.flatMap(({ words }) => words.map(({ text }) => text)),
+      subtitleBeats.flatMap(({ text }) => text.split(/\s+/u)),
+    );
   } finally {
     await rm(workDirectory, { recursive: true, force: true });
   }
@@ -188,19 +237,24 @@ test('short fallback scene sequences retain the FFmpeg frame-pattern convention'
   }
 });
 
-test('captions reveal one synchronized word at a time with gapless timing', () => {
+test('captions group synchronized words into two- or three-word phrases with gapless timing', () => {
   const captions = splitCaptionBeats([
     { start: 0, end: 2, text: 'one two three four' },
     { start: 2, end: 4, text: 'five six' },
   ]);
 
-  assert.deepEqual(captions.map(({ text }) => text), ['one', 'two', 'three', 'four', 'five', 'six']);
+  assert.deepEqual(captions.map(({ text }) => text), ['one two three', 'four five six']);
+  assert.ok(captions.every(({ words }) => words.length >= 2 && words.length <= 3));
   assert.equal(captions[0].start, 0);
   assert.equal(captions.at(-1).end, 4);
   assert.ok(captions.every((caption, index) => (
     caption.end > caption.start &&
     (index === 0 || caption.start === captions[index - 1].end)
   )));
+  assert.deepEqual(captions.flatMap(({ words }) => words.map(({ text }) => text)), [
+    'one', 'two', 'three', 'four', 'five', 'six',
+  ]);
+  assert.equal(captions[1].words[0].start, 1.5);
 });
 
 test('ASS caption fallback clips cues to a scene and escapes overlay braces', () => {

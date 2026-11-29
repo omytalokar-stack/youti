@@ -1,13 +1,19 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { Easing } from '@tweenjs/tween.js';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { createNoise2D } from 'simplex-noise';
+import { groupSubtitleBeats } from './subtitleTiming.js';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
 const FPS = 8;
-const MAX_TEMP_FRAME_BYTES = 5 * 1024 * 1024;
+const MAX_TEMP_FRAME_BYTES = 5_000_000;
 const MAX_STORY_FRAMES = 192;
 const FRAME_QUALITY = 24;
+const SCENE_TRANSITION_SECONDS = 0.5;
+const noiseBySeed = new Map();
+let lastCompositionSequence = null;
 
 export const CINEMATIC_FRAME_WIDTH = WIDTH;
 export const CINEMATIC_FRAME_HEIGHT = HEIGHT;
@@ -182,12 +188,50 @@ function scoreCompositions(narrationSlice) {
   }));
 }
 
-function assignUniqueCompositions(segments) {
+function hashString(value) {
+  let hash = 2166136261;
+  for (const character of String(value)) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function seededRandom(seed) {
+  let state = hashString(seed) || 1;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+function getNoise(seed) {
+  const key = String(seed || 'dimag-cinematic');
+  if (!noiseBySeed.has(key)) {
+    if (noiseBySeed.size >= 12) noiseBySeed.delete(noiseBySeed.keys().next().value);
+    noiseBySeed.set(key, createNoise2D(seededRandom(key)));
+  }
+  return noiseBySeed.get(key);
+}
+
+function seededTieBreak(seed, index, composition) {
+  if (!seed) return 0;
+  return (hashString(`${seed}:${index}:${composition}`) % 10000) / 1_000_000;
+}
+
+function assignUniqueCompositions(segments, seed = '', preferredCompositions = [], avoidSequence = null) {
   let bestScore = Number.NEGATIVE_INFINITY;
   let bestAssignment = [];
 
   function search(index, used, assignment, totalScore) {
     if (index >= segments.length) {
+      if (
+        Array.isArray(avoidSequence) &&
+        avoidSequence.length === assignment.length &&
+        assignment.every((composition, sceneIndex) => composition === avoidSequence[sceneIndex])
+      ) {
+        return;
+      }
       if (totalScore > bestScore) {
         bestScore = totalScore;
         bestAssignment = [...assignment];
@@ -195,20 +239,28 @@ function assignUniqueCompositions(segments) {
       return;
     }
 
-    const preferred = PREFERRED_COMPOSITION_ORDER[index];
-    const scores = scoreCompositions(segments[index].narrationSlice);
+    const preferred = preferredCompositions[index] || PREFERRED_COMPOSITION_ORDER[index];
+    const scores = scoreCompositions(segments[index].narrationSlice)
+      .sort((left, right) => (
+        seededTieBreak(seed, index, right.composition) -
+        seededTieBreak(seed, index, left.composition)
+      ));
     for (const candidate of scores) {
       if (used.has(candidate.composition)) continue;
-      const preferenceBonus = candidate.composition === preferred ? 0.2 : 0;
+      const preferenceBonus = candidate.composition === preferred ? 2 : 0;
+      const tieBreakBonus = seededTieBreak(seed, index, candidate.composition);
       used.add(candidate.composition);
       assignment.push(candidate.composition);
-      search(index + 1, used, assignment, totalScore + candidate.score + preferenceBonus);
+      search(index + 1, used, assignment, totalScore + (candidate.score * 10) + preferenceBonus + tieBreakBonus);
       assignment.pop();
       used.delete(candidate.composition);
     }
   }
 
   search(0, new Set(), [], 0);
+  if (!bestAssignment.length && segments.length) {
+    return assignUniqueCompositions(segments, `${seed}:alternate`, preferredCompositions, null);
+  }
   return bestAssignment;
 }
 
@@ -218,9 +270,9 @@ function getFallbackPalette(index, visualMood) {
   return [...FALLBACK_PALETTES[(index + offset) % FALLBACK_PALETTES.length]];
 }
 
-export function createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats = []) {
+export function createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats = [], sceneSeed = '') {
   const segments = createNarrationSegments(script, durationSeconds, subtitleBeats);
-  const compositions = assignUniqueCompositions(segments);
+  const compositions = assignUniqueCompositions(segments, sceneSeed);
   return segments.map((segment, index) => ({
     ...segment,
     composition: compositions[index],
@@ -229,6 +281,20 @@ export function createFallbackPlan(script, durationSeconds, visualMood, subtitle
       lightRays: true,
       particles: 16,
     },
+  }));
+}
+
+export function selectSceneCompositionSequence(scenePlan, sceneSeed = '', previousSequence = null) {
+  const preferred = scenePlan.map(({ composition }) => composition);
+  return assignUniqueCompositions(scenePlan, sceneSeed, preferred, previousSequence);
+}
+
+function varySceneSequence(scenePlan, sceneSeed) {
+  const compositions = selectSceneCompositionSequence(scenePlan, sceneSeed, lastCompositionSequence);
+  lastCompositionSequence = compositions;
+  return scenePlan.map((scene, index) => ({
+    ...scene,
+    composition: compositions[index],
   }));
 }
 
@@ -289,11 +355,33 @@ function rgba(hex, alpha) {
   return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 }
 
-function createSceneContext(scene, localTime, duration) {
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function createCameraMotion(localTime, sceneIndex, noise) {
+  const entrance = 1 - Easing.Cubic.InOut(clamp01(localTime / 0.45));
+  return {
+    x: noise(localTime * 0.19, sceneIndex + 0.4) * 9,
+    y: noise(sceneIndex + 2.8, localTime * 0.17) * 7,
+    zoom: 1 + Math.sin(localTime * 0.4 + sceneIndex) * 0.006 + entrance * 0.035,
+  };
+}
+
+function applyParallaxTransform(context, motion, depth) {
+  const zoom = 1 + (motion.zoom - 1) * depth;
+  context.translate(WIDTH / 2 + motion.x * depth, HEIGHT / 2 + motion.y * depth);
+  context.scale(zoom, zoom);
+  context.translate(-WIDTH / 2, -HEIGHT / 2);
+}
+
+function createSceneContext(scene, localTime, duration, sceneIndex, sceneSeed) {
   const canvas = createCanvas(WIDTH, HEIGHT);
   const context = canvas.getContext('2d');
   const colors = scene.backdrop.colors;
   const progress = Math.max(0, Math.min(1, localTime / Math.max(0.001, duration)));
+  const noise = getNoise(sceneSeed);
+  const motion = createCameraMotion(localTime, sceneIndex, noise);
   const sky = context.createLinearGradient(0, 0, WIDTH * 0.15, HEIGHT);
   sky.addColorStop(0, colors[0]);
   sky.addColorStop(0.56, colors[1]);
@@ -307,12 +395,31 @@ function createSceneContext(scene, localTime, duration) {
   context.fillStyle = glow;
   context.fillRect(0, 0, WIDTH, HEIGHT);
 
+  const horizonAura = context.createRadialGradient(WIDTH * 0.52, HEIGHT * 0.51, 12, WIDTH * 0.52, HEIGHT * 0.51, 430);
+  horizonAura.addColorStop(0, rgba(colors[2], 0.2));
+  horizonAura.addColorStop(1, rgba(colors[2], 0));
+  context.fillStyle = horizonAura;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+
+  context.save();
+  context.globalAlpha = 0.08;
+  for (let cloud = 0; cloud < 4; cloud += 1) {
+    const cloudX = (cloud * 211 + noise(localTime * 0.035, cloud + 0.3) * 80 + WIDTH) % WIDTH;
+    const cloudY = 195 + cloud * 125 + noise(cloud + 2, localTime * 0.04) * 34;
+    const cloudGradient = context.createRadialGradient(cloudX, cloudY, 8, cloudX, cloudY, 190);
+    cloudGradient.addColorStop(0, rgba(colors[2], 0.34));
+    cloudGradient.addColorStop(1, rgba(colors[1], 0));
+    context.fillStyle = cloudGradient;
+    context.fillRect(cloudX - 190, cloudY - 120, 380, 240);
+  }
+  context.restore();
+
   if (scene.backdrop.lightRays) {
     context.save();
     context.globalAlpha = 0.08;
     context.fillStyle = colors[2];
     for (let index = 0; index < 5; index += 1) {
-      const shift = Math.sin(localTime * 0.25 + index) * 55;
+      const shift = noise(localTime * 0.08 + index, index * 0.7) * 48;
       context.beginPath();
       context.moveTo(420 + index * 36 + shift, 0);
       context.lineTo(500 + index * 42 + shift, 0);
@@ -324,18 +431,127 @@ function createSceneContext(scene, localTime, duration) {
     context.restore();
   }
 
-  const particleCount = Math.max(0, Math.min(28, safeNumber(scene.backdrop.particles, 16)));
-  for (let index = 0; index < particleCount; index += 1) {
-    const x = (index * 149 + Math.sin(localTime * 0.55 + index) * 35 + 60) % WIDTH;
-    const y = (index * 251 - localTime * (8 + (index % 5) * 2) + HEIGHT * 1.5) % HEIGHT;
-    const radius = 1.5 + (index % 3) * 0.8;
+  return { canvas, context, colors, progress, motion, noise };
+}
+
+function drawFarArchitecture(context, composition, colors, localTime, motion, noise) {
+  context.save();
+  applyParallaxTransform(context, motion, 0.3);
+  context.globalAlpha = 0.58;
+  const drift = noise(localTime * 0.025, 5.2) * 14;
+  const ridge = context.createLinearGradient(0, 410, 0, 900);
+  ridge.addColorStop(0, '#183044');
+  ridge.addColorStop(1, '#091520');
+  context.fillStyle = ridge;
+  context.beginPath();
+  context.moveTo(0, 735);
+  context.lineTo(90, 590 + drift);
+  context.lineTo(205, 710);
+  context.lineTo(344, 500 - drift);
+  context.lineTo(470, 690);
+  context.lineTo(602, 555 + drift);
+  context.lineTo(WIDTH, 725);
+  context.lineTo(WIDTH, 930);
+  context.lineTo(0, 930);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = rgba(colors[2], 0.14);
+  context.lineWidth = 3;
+  if (composition === 'mind_filter') {
+    for (let arch = 0; arch < 3; arch += 1) {
+      context.beginPath();
+      context.ellipse(340 + arch * 18, 660, 200 + arch * 56, 235 + arch * 24, 0, Math.PI, Math.PI * 2);
+      context.stroke();
+    }
+  } else if (composition === 'evidence_scale' || composition === 'hidden_truth_spotlight') {
+    context.fillStyle = '#0A1723';
+    for (const x of [44, 626]) {
+      context.fillRect(x, 365, 46, 410);
+      context.beginPath();
+      context.moveTo(x - 30, 365);
+      context.lineTo(x + 23, 292);
+      context.lineTo(x + 76, 365);
+      context.closePath();
+      context.fill();
+    }
     context.beginPath();
-    context.fillStyle = rgba(colors[2], 0.25 + (index % 4) * 0.08);
-    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.arc(360, 373, 280, Math.PI, Math.PI * 2);
+    context.stroke();
+  } else if (composition === 'crowd_vs_one' || composition === 'dual_paths') {
+    context.fillStyle = '#09141E';
+    context.beginPath();
+    context.moveTo(0, 724);
+    context.lineTo(170, 590);
+    context.lineTo(293, 730);
+    context.lineTo(483, 564);
+    context.lineTo(WIDTH, 735);
+    context.lineTo(WIDTH, 895);
+    context.lineTo(0, 895);
+    context.closePath();
     context.fill();
+  } else {
+    context.fillStyle = '#0A1924';
+    for (let step = 0; step < 5; step += 1) {
+      const x = 70 + step * 137;
+      const y = 735 - step * 52;
+      context.fillRect(x, y, 108, 168 + step * 24);
+      context.fillRect(x - 12, y - 10, 132, 16);
+    }
+  }
+  context.restore();
+}
+
+function drawForegroundPolish(context, colors, localTime, motion, noise, sceneIndex) {
+  context.save();
+  applyParallaxTransform(context, motion, 1.6);
+  context.globalAlpha = 0.75;
+  for (let index = 0; index < 7; index += 1) {
+    const x = (index * 137 + noise(localTime * 0.045 + index, sceneIndex + 1) * 85 + WIDTH) % WIDTH;
+    const y = (index * 193 - localTime * (7 + index % 4) + HEIGHT * 2) % HEIGHT;
+    const radius = 16 + (index % 3) * 12;
+    const bokeh = context.createRadialGradient(
+      x - radius * 0.22,
+      y - radius * 0.22,
+      1,
+      x,
+      y,
+      radius,
+    );
+    bokeh.addColorStop(0, rgba(colors[2], 0.28));
+    bokeh.addColorStop(0.55, rgba(colors[2], 0.1));
+    bokeh.addColorStop(1, rgba(colors[2], 0));
+    context.fillStyle = bokeh;
+    context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    context.globalAlpha = 0.2;
+    context.beginPath();
+    context.strokeStyle = '#FFF0C8';
+    context.lineWidth = 2;
+    context.arc(x, y, radius * 0.74, 0, Math.PI * 2);
+    context.stroke();
+    context.globalAlpha = 0.75;
   }
 
-  return { canvas, context, colors, progress };
+  context.globalAlpha = 0.4;
+  for (let index = 0; index < 20; index += 1) {
+    const drift = noise(index * 0.2, localTime * 0.12 + sceneIndex) * 24;
+    const x = (index * 83 + drift + WIDTH) % WIDTH;
+    const y = (index * 109 - localTime * (12 + index % 5) + HEIGHT * 2) % HEIGHT;
+    context.beginPath();
+    context.fillStyle = index % 4 === 0 ? '#FFE7A6' : colors[2];
+    context.arc(x, y, 1 + (index % 3) * 0.6, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawCinematicVignette(context) {
+  const vignette = context.createRadialGradient(WIDTH / 2, HEIGHT / 2, 250, WIDTH / 2, HEIGHT / 2, 850);
+  vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vignette.addColorStop(0.72, 'rgba(0, 0, 0, 0.12)');
+  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.56)');
+  context.fillStyle = vignette;
+  context.fillRect(0, 0, WIDTH, HEIGHT);
 }
 
 function drawGlow(context, x, y, radius, color, alpha = 0.42) {
@@ -404,6 +620,15 @@ function drawProfileHead(context, colors) {
     context.arc(nodeX, nodeY, index % 3 === 0 ? 7 : 5, 0, Math.PI * 2);
     context.fill();
   });
+  context.strokeStyle = rgba(colors[2], 0.38);
+  context.lineWidth = 3;
+  for (let fold = 0; fold < 4; fold += 1) {
+    context.beginPath();
+    context.moveTo(96 + fold * 24, 510 + fold * 8);
+    context.bezierCurveTo(170 + fold * 12, 432 + fold * 19, 278 - fold * 7, 485 + fold * 24, 321 - fold * 25, 551 + fold * 18);
+    context.bezierCurveTo(283 - fold * 18, 601 + fold * 17, 180 + fold * 5, 613 + fold * 9, 118 + fold * 9, 662 + fold * 8);
+    context.stroke();
+  }
 }
 
 function drawMindFilter(context, colors, localTime) {
@@ -462,6 +687,46 @@ function drawMindFilter(context, colors, localTime) {
   }
 }
 
+function drawHourglass(context, x, y, scale, color, localTime) {
+  const phase = (localTime % 2) / 2;
+  context.save();
+  context.translate(x, y);
+  context.scale(scale, scale);
+  drawGlow(context, 0, 0, 75, color, 0.18);
+  context.fillStyle = rgba(color, 0.62);
+  context.beginPath();
+  context.moveTo(-22, -42);
+  context.lineTo(22, -42);
+  context.lineTo(5, -4);
+  context.lineTo(5, 6);
+  context.lineTo(22, 42);
+  context.lineTo(-22, 42);
+  context.lineTo(-5, 6);
+  context.lineTo(-5, -4);
+  context.closePath();
+  context.fill();
+  context.strokeStyle = '#F8E2AC';
+  context.lineWidth = 5;
+  context.stroke();
+  context.fillStyle = '#FFE4A0';
+  context.beginPath();
+  context.moveTo(-16, -31);
+  context.lineTo(16, -31);
+  context.lineTo(0, -7);
+  context.closePath();
+  context.fill();
+  context.beginPath();
+  context.moveTo(-16, 33);
+  context.lineTo(16, 33);
+  context.lineTo(0, 8 + phase * 19);
+  context.closePath();
+  context.fill();
+  context.beginPath();
+  context.arc(0, -2 + phase * 12, 3, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
 function drawEvidenceScale(context, colors, localTime) {
   const pivotX = WIDTH / 2;
   const pivotY = 480;
@@ -511,12 +776,22 @@ function drawEvidenceScale(context, colors, localTime) {
     const sway = index === 0 ? bowlOffset : -bowlOffset;
     context.strokeStyle = rgba('#F5D99A', 0.75);
     context.lineWidth = 6;
-    context.beginPath();
-    context.moveTo(x - 87, y + 5);
-    context.lineTo(x - 72, y + 177 + sway);
-    context.moveTo(x + 87, y + 5);
-    context.lineTo(x + 72, y + 177 + sway);
-    context.stroke();
+    for (const side of [-1, 1]) {
+      const startX = x + side * 87;
+      const endX = x + side * 72;
+      context.beginPath();
+      context.moveTo(startX, y + 5);
+      context.lineTo(endX, y + 177 + sway);
+      context.stroke();
+      for (let link = 1; link < 8; link += 1) {
+        const ratio = link / 8;
+        const linkX = startX + (endX - startX) * ratio;
+        const linkY = y + 5 + (172 + sway) * ratio;
+        context.beginPath();
+        context.ellipse(linkX, linkY, 4, 7, 0.2 * side, 0, Math.PI * 2);
+        context.stroke();
+      }
+    }
     context.fillStyle = rgba(color, 0.27);
     context.strokeStyle = color;
     context.lineWidth = 5;
@@ -536,36 +811,103 @@ function drawEvidenceScale(context, colors, localTime) {
   context.beginPath();
   context.arc(pivotX, pivotY, 32, 0, Math.PI * 2);
   context.fill();
+  drawHourglass(context, 618, 1000, 0.74, colors[2], localTime);
+  drawArticulatedHero(context, 132, 1128, 0.62, '#C7D7D9', localTime, false);
 }
 
-function drawCrowdFigure(context, x, groundY, scale, color, highlighted = false) {
+function drawCrowdFigure(context, x, groundY, scale, color, highlighted = false, localTime = 0) {
   const headRadius = 21 * scale;
   const bodyWidth = 66 * scale;
   const bodyHeight = 126 * scale;
+  const sway = Math.sin(localTime * 1.4 + x * 0.03) * 3 * scale;
+  context.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  context.beginPath();
+  context.ellipse(x, groundY + 4 * scale, 48 * scale, 11 * scale, 0, 0, Math.PI * 2);
+  context.fill();
   context.fillStyle = color;
   context.beginPath();
-  context.arc(x, groundY - bodyHeight - headRadius, headRadius, 0, Math.PI * 2);
+  context.arc(x + sway, groundY - bodyHeight - headRadius, headRadius, 0, Math.PI * 2);
   context.fill();
   context.beginPath();
-  context.moveTo(x - bodyWidth / 2, groundY - bodyHeight);
-  context.quadraticCurveTo(x, groundY - bodyHeight - 22 * scale, x + bodyWidth / 2, groundY - bodyHeight);
-  context.lineTo(x + bodyWidth * 0.68, groundY);
-  context.lineTo(x - bodyWidth * 0.68, groundY);
+  context.moveTo(x - bodyWidth / 2 + sway, groundY - bodyHeight);
+  context.quadraticCurveTo(x + sway, groundY - bodyHeight - 22 * scale, x + bodyWidth / 2 + sway, groundY - bodyHeight);
+  context.lineTo(x + bodyWidth * 0.68, groundY - 5 * scale);
+  context.lineTo(x + 16 * scale, groundY - 4 * scale);
+  context.lineTo(x + 9 * scale, groundY + 37 * scale);
+  context.lineTo(x - 10 * scale, groundY + 37 * scale);
+  context.lineTo(x - 17 * scale, groundY - 4 * scale);
+  context.lineTo(x - bodyWidth * 0.68, groundY - 5 * scale);
   context.closePath();
   context.fill();
+  context.strokeStyle = color;
+  context.lineWidth = 9 * scale;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.moveTo(x - bodyWidth * 0.4 + sway, groundY - bodyHeight + 20 * scale);
+  context.lineTo(x - bodyWidth * 0.8, groundY - bodyHeight + 77 * scale);
+  context.moveTo(x + bodyWidth * 0.4 + sway, groundY - bodyHeight + 20 * scale);
+  context.lineTo(x + bodyWidth * 0.8, groundY - bodyHeight + 68 * scale);
+  context.moveTo(x - 9 * scale, groundY + 28 * scale);
+  context.lineTo(x - 26 * scale, groundY + 55 * scale);
+  context.moveTo(x + 9 * scale, groundY + 28 * scale);
+  context.lineTo(x + 26 * scale, groundY + 55 * scale);
+  context.stroke();
   if (highlighted) {
     context.strokeStyle = '#FFE5A0';
-    context.lineWidth = 7 * scale;
+    context.lineWidth = 4 * scale;
     context.beginPath();
-    context.moveTo(x - 12 * scale, groundY - 12 * scale);
-    context.lineTo(x - 23 * scale, groundY + 52 * scale);
-    context.moveTo(x + 12 * scale, groundY - 12 * scale);
-    context.lineTo(x + 28 * scale, groundY + 50 * scale);
+    context.ellipse(x + sway, groundY - bodyHeight - headRadius, headRadius + 2, headRadius + 2, 0, 0, Math.PI * 2);
     context.stroke();
   }
 }
 
+function drawArticulatedHero(context, x, groundY, scale, color, localTime, reaching = true) {
+  const bounce = Easing.Back.Out(clamp01((localTime % 1.8) / 1.8));
+  const bob = Math.sin(localTime * 2.2) * 4 * scale;
+  const headY = groundY - 84 * scale - bob;
+  context.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  context.beginPath();
+  context.ellipse(x, groundY + 3 * scale, 38 * scale, 9 * scale, 0, 0, Math.PI * 2);
+  context.fill();
+  drawGlow(context, x, headY + 40 * scale, 72 * scale, color, 0.14);
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(x, headY, 16 * scale, 0, Math.PI * 2);
+  context.fill();
+  context.beginPath();
+  context.moveTo(x - 21 * scale, headY + 22 * scale);
+  context.quadraticCurveTo(x, headY + 8 * scale, x + 21 * scale, headY + 22 * scale);
+  context.lineTo(x + 31 * scale, groundY - 10 * scale);
+  context.quadraticCurveTo(x, groundY + 3 * scale, x - 31 * scale, groundY - 10 * scale);
+  context.closePath();
+  context.fill();
+
+  const armLift = reaching ? (22 + bounce * 22) * scale : 8 * scale;
+  context.strokeStyle = color;
+  context.lineWidth = 8 * scale;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.moveTo(x - 15 * scale, headY + 30 * scale);
+  context.lineTo(x - 35 * scale, headY + 58 * scale);
+  context.lineTo(x - 47 * scale, headY + 69 * scale);
+  context.moveTo(x + 15 * scale, headY + 30 * scale);
+  context.lineTo(x + 34 * scale, headY + 52 * scale - armLift);
+  context.lineTo(x + 46 * scale, headY + 57 * scale - armLift);
+  context.moveTo(x - 9 * scale, groundY - 11 * scale);
+  context.lineTo(x - 22 * scale, groundY + 23 * scale);
+  context.moveTo(x + 9 * scale, groundY - 11 * scale);
+  context.lineTo(x + 22 * scale, groundY + 23 * scale);
+  context.stroke();
+  context.strokeStyle = rgba('#FFF1C7', 0.72);
+  context.lineWidth = 2 * scale;
+  context.beginPath();
+  context.moveTo(x - 15 * scale, headY + 30 * scale);
+  context.quadraticCurveTo(x, headY + 20 * scale, x + 15 * scale, headY + 30 * scale);
+  context.stroke();
+}
+
 function drawCrowdVsOne(context, colors, progress, localTime) {
+  const easedProgress = Easing.Cubic.InOut(clamp01(progress));
   const horizon = 520;
   const sunX = 526;
   const sunY = 472;
@@ -599,12 +941,13 @@ function drawCrowdVsOne(context, colors, progress, localTime) {
     const x = 25 + index * 48;
     const scale = 0.74 + (index % 4) * 0.1;
     const offset = Math.sin(localTime * 0.8 + index) * 4;
-    drawCrowdFigure(context, x, 1085 + offset, scale, index % 3 === 0 ? '#152431' : '#1D2A36');
+    drawCrowdFigure(context, x, 1085 + offset, scale, index % 3 === 0 ? '#152431' : '#1D2A36', false, localTime);
   }
 
-  const heroX = 496 + progress * 92;
-  drawGlow(context, heroX, 846 - progress * 218, 210, colors[2], 0.34);
-  drawCrowdFigure(context, heroX, 1040 - progress * 205, 1.38, '#F8D17A', true);
+  const heroX = 496 + easedProgress * 92;
+  const heroGround = 1040 - easedProgress * 205;
+  drawGlow(context, heroX, 846 - easedProgress * 218, 210, colors[2], 0.34);
+  drawCrowdFigure(context, heroX, heroGround, 1.38, '#F8D17A', true, localTime);
   context.strokeStyle = rgba('#FFE6A2', 0.34);
   context.lineWidth = 2;
   for (let index = 0; index < 6; index += 1) {
@@ -634,7 +977,7 @@ function drawKey(context, x, y, size, color) {
 }
 
 function drawHiddenTruth(context, colors, localTime) {
-  context.fillStyle = '#080D16';
+  context.fillStyle = 'rgba(4, 8, 14, 0.22)';
   context.fillRect(0, 0, WIDTH, HEIGHT);
   context.strokeStyle = '#273444';
   context.lineWidth = 22;
@@ -671,6 +1014,7 @@ function drawHiddenTruth(context, colors, localTime) {
   context.fillStyle = spotlight;
   context.fillRect(targetX - 230, targetY - 230, 460, 460);
   drawGlow(context, targetX, targetY, 155, colors[2], 0.48);
+  drawArticulatedHero(context, targetX - 142, targetY + 92, 0.62, '#AFC2CB', localTime, true);
   drawKey(context, targetX - 30, targetY + 10, 1.25, '#FFE6A2');
 
   context.strokeStyle = rgba('#F4D591', 0.58);
@@ -681,6 +1025,7 @@ function drawHiddenTruth(context, colors, localTime) {
 }
 
 function drawSteppingStones(context, colors, progress, localTime) {
+  const easedProgress = Easing.Cubic.InOut(clamp01(progress));
   const steps = [];
   for (let index = 0; index < 6; index += 1) {
     const x = 70 + index * 104;
@@ -711,14 +1056,15 @@ function drawSteppingStones(context, colors, progress, localTime) {
     context.stroke();
   }
 
-  const stepPosition = progress * (steps.length - 1);
+  const stepPosition = easedProgress * (steps.length - 1);
   const fromIndex = Math.floor(stepPosition);
   const toIndex = Math.min(steps.length - 1, fromIndex + 1);
   const fraction = stepPosition - fromIndex;
+  const spring = Easing.Back.Out(clamp01((localTime % 1.2) / 1.2));
   const from = steps[fromIndex];
   const to = steps[toIndex];
   const orbX = from.x + 82 + (to.x - from.x) * fraction;
-  const orbY = from.y - 112 + (to.y - from.y) * fraction;
+  const orbY = from.y - 112 + (to.y - from.y) * fraction - Math.max(0, spring - 1) * 22;
   for (let index = 0; index < 6; index += 1) {
     const trailX = orbX - index * 37;
     const trailY = orbY + index * 48 + Math.sin(localTime * 2 + index) * 12;
@@ -736,9 +1082,11 @@ function drawSteppingStones(context, colors, progress, localTime) {
   context.beginPath();
   context.arc(orbX, orbY, 40, 0, Math.PI * 2);
   context.fill();
+  drawArticulatedHero(context, orbX, orbY + 20, 0.52, '#FFF0C1', localTime, true);
 }
 
 function drawDualPaths(context, colors, progress, localTime) {
+  const easedProgress = Easing.Cubic.InOut(clamp01(progress));
   const mountain = context.createLinearGradient(350, 460, 640, 800);
   mountain.addColorStop(0, '#48677B');
   mountain.addColorStop(1, '#12263A');
@@ -795,13 +1143,14 @@ function drawDualPaths(context, colors, progress, localTime) {
     context.stroke();
   }
 
-  const markerX = 360 + 112 * progress;
-  const markerY = 1200 - 530 * progress;
+  const markerX = 360 + 112 * easedProgress;
+  const markerY = 1200 - 530 * easedProgress;
   drawGlow(context, markerX, markerY, 105, colors[2], 0.55);
   context.fillStyle = '#FFF1C7';
   context.beginPath();
   context.arc(markerX, markerY, 19, 0, Math.PI * 2);
   context.fill();
+  drawArticulatedHero(context, markerX, markerY + 36, 0.55, '#F7E5B5', localTime, true);
   context.strokeStyle = rgba(colors[2], 0.62);
   context.lineWidth = 3;
   context.beginPath();
@@ -809,30 +1158,58 @@ function drawDualPaths(context, colors, progress, localTime) {
   context.stroke();
 }
 
-function wrapText(context, text, maxWidth) {
-  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && context.measureText(candidate).width > maxWidth) {
-      lines.push(line);
-      line = word;
+export function normalizeHookText(text, maxCharacters = 26) {
+  const raw = String(text || '')
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
+    .replace(/(?:\.{3}|…)+$/u, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLocaleUpperCase();
+  if (!raw) return '';
+  const limit = Math.max(1, Math.floor(maxCharacters));
+  const accepted = [];
+  for (const word of raw.split(' ').slice(0, 4)) {
+    const candidate = accepted.length ? `${accepted.join(' ')} ${word}` : word;
+    if (Array.from(candidate).length <= limit) {
+      accepted.push(word);
+    } else if (!accepted.length) {
+      return Array.from(word).slice(0, limit).join('');
     } else {
-      line = candidate;
+      break;
     }
   }
-  if (line) lines.push(line);
-  return lines;
+  return accepted.join(' ');
 }
 
 function drawHookBanner(context, text) {
-  const hook = String(text || '').trim();
+  const hook = normalizeHookText(text).toLocaleUpperCase();
   if (!hook) return;
   context.save();
-  context.font = 'bold 47px Arial';
-  const lines = wrapText(context, hook, 590).slice(0, 2);
-  const height = 68 + lines.length * 55;
+  const words = hook.split(/\s+/u);
+  let fontSize = 46;
+  let lines = [hook];
+  for (let candidateSize = 54; candidateSize >= 46; candidateSize -= 2) {
+    context.font = `bold ${candidateSize}px Arial`;
+    const candidateLines = [];
+    let line = '';
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && context.measureText(candidate).width > 590) {
+        candidateLines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) candidateLines.push(line);
+    if (candidateLines.length <= 2) {
+      fontSize = candidateSize;
+      lines = candidateLines;
+      break;
+    }
+  }
+  context.font = `bold ${fontSize}px Arial`;
+  const height = 50 + lines.length * 52;
   const top = 72;
   context.fillStyle = 'rgba(5, 11, 19, 0.78)';
   context.strokeStyle = 'rgba(255, 215, 126, 0.66)';
@@ -841,21 +1218,42 @@ function drawHookBanner(context, text) {
   context.roundRect(35, top, 650, height, 24);
   context.fill();
   context.stroke();
-  context.fillStyle = '#FFF0C8';
+  context.fillStyle = '#FFE600';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  lines.forEach((line, index) => context.fillText(line, WIDTH / 2, top + 39 + index * 55));
+  lines.forEach((line, index) => {
+    context.fillText(line, WIDTH / 2, top + 25 + 52 * (index + 0.5), 590);
+  });
   context.restore();
 }
 
-function drawCaption(context, text) {
-  const caption = String(text || '').trim();
-  if (!caption) return;
+function drawCaption(context, cue, storyTime) {
+  const words = Array.isArray(cue?.words) && cue.words.length
+    ? cue.words
+    : String(cue?.text || '').trim().split(/\s+/u).filter(Boolean).map((text) => ({ text }));
+  if (!words.length) return;
+
   context.save();
-  context.font = 'bold 60px Arial';
-  const lines = wrapText(context, caption, 650).slice(0, 2);
-  const lineHeight = 72;
-  const height = lines.length * lineHeight + 48;
+  context.font = 'bold 58px Arial';
+  const gap = 18;
+  const lines = [];
+  let line = [];
+  let lineWidth = 0;
+  for (const word of words) {
+    const width = context.measureText(word.text).width;
+    const nextWidth = line.length ? lineWidth + gap + width : width;
+    if (line.length && nextWidth > 640) {
+      lines.push(line);
+      line = [];
+      lineWidth = 0;
+    }
+    line.push({ ...word, width });
+    lineWidth = line.length === 1 ? width : lineWidth + gap + width;
+  }
+  if (line.length) lines.push(line);
+
+  const lineHeight = 68;
+  const height = lines.length * lineHeight + 42;
   const top = HEIGHT - height - 90;
   context.fillStyle = 'rgba(3, 8, 15, 0.82)';
   context.strokeStyle = 'rgba(255, 255, 255, 0.24)';
@@ -864,21 +1262,29 @@ function drawCaption(context, text) {
   context.roundRect(28, top, WIDTH - 56, height, 22);
   context.fill();
   context.stroke();
-  context.fillStyle = '#FFFFFF';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  lines.forEach((line, index) => {
-    context.strokeStyle = 'rgba(0, 0, 0, 0.88)';
-    context.lineWidth = 8;
-    context.strokeText(line, WIDTH / 2, top + 24 + lineHeight * (index + 0.5), 650);
-    context.fillStyle = '#FFFFFF';
-    context.fillText(line, WIDTH / 2, top + 24 + lineHeight * (index + 0.5), 650);
+
+  lines.forEach((lineWords, lineIndex) => {
+    const totalWidth = lineWords.reduce((total, word) => total + word.width, 0) + gap * (lineWords.length - 1);
+    let x = (WIDTH - totalWidth) / 2;
+    for (const word of lineWords) {
+      const active = Number.isFinite(word.start) && storyTime >= word.start && storyTime < word.end;
+      const textX = x + word.width / 2;
+      const textY = top + 21 + lineHeight * (lineIndex + 0.5);
+      context.lineWidth = 8;
+      context.lineJoin = 'round';
+      context.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+      context.strokeText(word.text, textX, textY);
+      context.fillStyle = active ? '#FFE600' : '#FFFFFF';
+      context.fillText(word.text, textX, textY);
+      x += word.width + gap;
+    }
   });
   context.restore();
 }
 
-function renderSceneCanvas(scene, localTime, duration, options = {}) {
-  const { canvas, context, colors, progress } = createSceneContext(scene, localTime, duration);
+function drawSceneArtwork(context, scene, colors, progress, localTime) {
   switch (scene.composition) {
     case 'mind_filter':
       drawMindFilter(context, colors, localTime);
@@ -901,11 +1307,49 @@ function renderSceneCanvas(scene, localTime, duration, options = {}) {
     default:
       throw new Error(`Unsupported cinematic composition: ${scene.composition}`);
   }
+}
 
+function renderSceneCanvas(scene, localTime, duration, options = {}) {
+  const sceneIndex = safeNumber(options.sceneIndex);
+  const sceneSeed = String(options.sceneSeed || 'dimag-cinematic');
+  const { canvas, context, colors, progress, motion, noise } = createSceneContext(
+    scene,
+    localTime,
+    duration,
+    sceneIndex,
+    sceneSeed,
+  );
+  drawFarArchitecture(context, scene.composition, colors, localTime, motion, noise);
+  context.save();
+  applyParallaxTransform(context, motion, 1);
+  drawSceneArtwork(context, scene, colors, progress, localTime);
+  context.restore();
+  drawForegroundPolish(context, colors, localTime, motion, noise, sceneIndex);
+
+  if (options.transitionFrom && !options.disableTransition) {
+    const transitionProgress = Easing.Cubic.InOut(clamp01(options.transitionProgress));
+    const previousCanvas = renderSceneCanvas(
+      options.transitionFrom.scene,
+      options.transitionFrom.localTime,
+      options.transitionFrom.duration,
+      {
+        sceneIndex: options.transitionFrom.sceneIndex,
+        sceneSeed,
+        disableTransition: true,
+        skipOverlays: true,
+      },
+    );
+    context.save();
+    context.globalAlpha = 1 - transitionProgress;
+    context.drawImage(previousCanvas, 0, 0);
+    context.restore();
+  }
+
+  drawCinematicVignette(context);
   const storyTime = safeNumber(options.storyTime, localTime);
-  if (options.hookText && storyTime < 2) drawHookBanner(context, options.hookText);
+  if (!options.skipOverlays && options.hookText && storyTime < 2) drawHookBanner(context, options.hookText);
   const caption = options.captions?.find((cue) => storyTime >= cue.start && storyTime < cue.end);
-  if (caption) drawCaption(context, caption.text);
+  if (!options.skipOverlays && caption) drawCaption(context, caption, storyTime);
   return canvas;
 }
 
@@ -929,7 +1373,7 @@ export function renderVectorSceneFrame(
     { ...scene, backdrop: { ...scene.backdrop, colors } },
     Math.max(0, safeNumber(localTime)),
     safeDuration,
-    overlays,
+    { ...overlays, sceneIndex, sceneSeed: overlays.sceneSeed },
   );
   return canvas.toBuffer(
     'image/jpeg',
@@ -938,30 +1382,7 @@ export function renderVectorSceneFrame(
 }
 
 export function splitCaptionBeats(subtitleBeats = []) {
-  if (!Array.isArray(subtitleBeats)) return [];
-  const cues = [];
-  const sortedBeats = subtitleBeats
-    .filter((beat) => beat && typeof beat.text === 'string')
-    .map((beat) => ({
-      start: safeNumber(beat.start, Number.NaN),
-      end: safeNumber(beat.end, Number.NaN),
-      text: beat.text.trim(),
-    }))
-    .filter((beat) => Number.isFinite(beat.start) && Number.isFinite(beat.end) && beat.end > beat.start)
-    .sort((left, right) => left.start - right.start);
-
-  for (const beat of sortedBeats) {
-    const words = beat.text.split(/\s+/).filter(Boolean);
-    const wordDuration = (beat.end - beat.start) / Math.max(1, words.length);
-    words.forEach((word, index) => {
-      cues.push({
-        start: beat.start + wordDuration * index,
-        end: index === words.length - 1 ? beat.end : beat.start + wordDuration * (index + 1),
-        text: word,
-      });
-    });
-  }
-  return cues;
+  return groupSubtitleBeats(subtitleBeats);
 }
 
 export function createAssSubtitleContent(subtitleBeats = [], clipStart = 0, clipEnd = Number.POSITIVE_INFINITY, options = {}) {
@@ -973,11 +1394,15 @@ export function createAssSubtitleContent(subtitleBeats = [], clipStart = 0, clip
   const end = Number.isFinite(Number(clipEnd)) ? Number(clipEnd) : Number.POSITIVE_INFINITY;
   const cues = splitCaptionBeats(subtitleBeats)
     .filter((cue) => cue.end > start && cue.start < end)
-    .map((cue) => ({
-      start: Math.max(0, Math.max(cue.start, start) - start),
-      end: Math.max(0, Math.min(cue.end, end) - start),
-      text: cue.text,
-    }));
+    .map((cue) => {
+      const visibleWords = cue.words.filter((word) => word.end > start && word.start < end);
+      return {
+        start: Math.max(0, Math.max(cue.start, start) - start),
+        end: Math.max(0, Math.min(cue.end, end) - start),
+        text: visibleWords.map(({ text }) => text).join(' '),
+      };
+    })
+    .filter((cue) => cue.text);
   const formatTime = (seconds) => {
     const centiseconds = Math.max(0, Math.round(seconds * 100));
     const hours = Math.floor(centiseconds / 360000);
@@ -1022,6 +1447,7 @@ async function createVectorStoryFrames({
   segments,
   subtitleBeats,
   hookText,
+  sceneSeed,
   tempDir,
   durationSeconds,
 }) {
@@ -1047,25 +1473,47 @@ async function createVectorStoryFrames({
       const globalFrame = boundary.startFrame + frameIndex;
       const storyTime = globalFrame / FPS;
       const localTime = Math.max(0, storyTime - scene.start);
+      const previousScene = sceneIndex > 0 && localTime <= SCENE_TRANSITION_SECONDS
+        ? segments[sceneIndex - 1]
+        : null;
+      const previousDuration = previousScene ? previousScene.end - previousScene.start : 0;
+      const transitionFrom = previousScene
+        ? {
+            scene: previousScene,
+            sceneIndex: sceneIndex - 1,
+            duration: previousDuration,
+            localTime: Math.max(0, previousDuration - SCENE_TRANSITION_SECONDS + localTime),
+          }
+        : null;
+      const overlays = {
+        storyTime,
+        captions,
+        hookText: normalizeHookText(hookText),
+        sceneSeed,
+        ...(transitionFrom ? {
+          transitionFrom,
+          transitionProgress: localTime / SCENE_TRANSITION_SECONDS,
+        } : {}),
+      };
       let frame = renderVectorSceneFrame(
         scene,
         sceneIndex,
         localTime,
         scene.end - scene.start,
         FRAME_QUALITY,
-        { storyTime, captions, hookText },
+        overlays,
       );
-      if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+      if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
         frame = renderVectorSceneFrame(
           scene,
           sceneIndex,
           localTime,
           scene.end - scene.start,
           16,
-          { storyTime, captions, hookText },
+          overlays,
         );
       }
-      if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+      if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
         throw new Error(`Cinematic story frames exceed the ${MAX_TEMP_FRAME_BYTES}-byte temporary-frame budget`);
       }
       const framePath = path.join(
@@ -1103,6 +1551,7 @@ export async function createVectorSceneFrames(
   durationSeconds,
   subtitleBeats = [],
   hookText = '',
+  sceneSeed = '',
 ) {
   const duration = Math.max(0.001, safeNumber(durationSeconds, 0.001));
   const segments = Array.isArray(scenes) ? scenes : [];
@@ -1110,6 +1559,7 @@ export async function createVectorSceneFrames(
     segments,
     subtitleBeats,
     hookText,
+    sceneSeed,
     tempDir,
     durationSeconds: duration,
   });
@@ -1121,6 +1571,7 @@ export async function createCinematicVisuals({
   visualMood,
   subtitleBeats = [],
   hookText = '',
+  sceneSeed = '',
   tempDir,
   workDirectory,
   sceneCode,
@@ -1141,6 +1592,7 @@ export async function createCinematicVisuals({
         visualMood,
         subtitleBeats,
         narrationSegments,
+        sceneSeed,
       });
       scenePlan = normalizeSceneCode(candidate, script, durationSeconds, visualMood, subtitleBeats);
     } catch (error) {
@@ -1153,11 +1605,13 @@ export async function createCinematicVisuals({
   if (!scenePlan) {
     scenePlan = createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats);
   }
+  scenePlan = varySceneSequence(scenePlan, sceneSeed || script);
 
   const scenes = await createVectorStoryFrames({
     segments: scenePlan,
     subtitleBeats,
-    hookText,
+    hookText: normalizeHookText(hookText),
+    sceneSeed: sceneSeed || script,
     tempDir: outputDirectory,
     durationSeconds,
   });
@@ -1191,14 +1645,14 @@ export async function createCaptionOverlayFrames({
     const canvas = createCanvas(WIDTH, HEIGHT);
     const context = canvas.getContext('2d');
     context.drawImage(image, 0, 0, WIDTH, HEIGHT);
-    if (hookText && storyTime < 2) drawHookBanner(context, hookText);
+    if (hookText && storyTime < 2) drawHookBanner(context, normalizeHookText(hookText));
     const caption = captions.find((cue) => storyTime >= cue.start && storyTime < cue.end);
-    if (caption) drawCaption(context, caption.text);
+    if (caption) drawCaption(context, caption, storyTime);
     let frame = canvas.toBuffer('image/jpeg', FRAME_QUALITY);
-    if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+    if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
       frame = canvas.toBuffer('image/jpeg', 12);
     }
-    if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
+    if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
       throw new Error(`Caption overlay frames exceed the ${MAX_TEMP_FRAME_BYTES}-byte temporary-frame budget`);
     }
     await fs.writeFile(
