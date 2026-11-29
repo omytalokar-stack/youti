@@ -8,6 +8,7 @@ import ffmpeg from 'fluent-ffmpeg';
 import {
   CINEMATIC_FRAME_HEIGHT,
   CINEMATIC_FRAME_WIDTH,
+  createAssSubtitleContent,
   createCinematicVisuals,
 } from './cinematicVisualService.js';
 import { fitSubtitleBeatsToDuration } from './subtitleTiming.js';
@@ -19,7 +20,7 @@ const FONT_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'fonts');
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const MIN_DURATION_SECONDS = 18;
 const MAX_DURATION_SECONDS = 24;
-const FFMPEG_TIMEOUT_MS = 45 * 1000;
+const FFMPEG_TIMEOUT_MS = 180 * 1000;
 const VIDEO_WIDTH = 720;
 const VIDEO_HEIGHT = 1280;
 const VIDEO_FPS = 24;
@@ -200,27 +201,20 @@ export async function assertFfmpegAvailable() {
     if (!/^\s*[.\w]{2,3}\s+drawtext\s+V->V\b/m.test(filters)) {
       throw new Error('The installed FFmpeg build must include the drawtext filter.');
     }
+    if (!/^\s*[.\w]{2,3}\s+ass\s+V->V\b/m.test(filters)) {
+      throw new Error('The installed FFmpeg build must include the ass subtitle filter.');
+    }
   } catch (error) {
     throw new Error(
-      `FFmpeg is required to render videos. Install an FFmpeg build with drawtext, or set FFMPEG_PATH and FFPROBE_PATH. ${error.message}`,
+      `FFmpeg must include drawtext and ASS subtitles to render videos. Set FFMPEG_PATH and FFPROBE_PATH to a compatible build. ${error.message}`,
       { cause: error },
     );
   }
 }
 
-export function buildVisualInputLayout(scenes) {
-  const overlayInputIndices = new Map();
-  let nextInputIndex = scenes.length;
-  scenes.forEach((scene, index) => {
-    if (scene.polishPath) {
-      overlayInputIndices.set(index, nextInputIndex);
-      nextInputIndex += 1;
-    }
-  });
-  return { overlayInputIndices, captionInputIndex: nextInputIndex };
-}
-
-export function buildSceneVideoFilter(scene, index, sceneDuration) {
+export function buildSceneVideoFilter(scene, index, sceneDuration, subtitlePath, hookTextPath, hookFont = "font='Sans'") {
+  const filters = [];
+  const sceneDurationText = Number(sceneDuration).toFixed(3);
   const phase = (index * 0.9).toFixed(2);
   const panX = `(in_w-out_w)*(0.5+0.45*sin(t*0.35+${phase}))`;
   const panY = `(in_h-out_h)*(0.5+0.45*cos(t*0.28+${phase}))`;
@@ -230,7 +224,177 @@ export function buildSceneVideoFilter(scene, index, sceneDuration) {
   const sceneCrop = scene.cameraMotion === true
     ? `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:'${panX}':'${panY}'`
     : `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}`;
-  return `[${index}:v]${videoSourceFilters}${sceneCrop},setsar=1,trim=duration=${sceneDuration},setpts=PTS-STARTPTS[scene${index}]`;
+  filters.push(
+    `[0:v]${videoSourceFilters}${sceneCrop},setsar=1,trim=duration=${sceneDurationText},setpts=PTS-STARTPTS[base]`,
+  );
+  let currentVideo = 'base';
+  if (scene.polishPath) {
+    filters.push(`[${currentVideo}][1:v]overlay=x='2*sin(t*0.7)':y='3*cos(t*0.55)':shortest=1:eof_action=pass[polished]`);
+    currentVideo = 'polished';
+  }
+  filters.push(
+    `[${currentVideo}]ass=filename='${escapeFilterPath(subtitlePath)}':original_size=${VIDEO_WIDTH}x${VIDEO_HEIGHT}[captioned]`,
+  );
+  currentVideo = 'captioned';
+  if (hookTextPath) {
+    const hookCardFilter = `drawbox=x=36:y=345:w=648:h=200:color=black@0.7:t=fill:enable='between(t,0,2)',drawtext=${hookFont}:textfile='${escapeFilterPath(hookTextPath)}':fontcolor=0xFFE600:fontsize=55:borderw=3:bordercolor=black:shadowcolor=black@0.85:shadowx=3:shadowy=4:x=(w-text_w)/2:y=h*0.27+(200-text_h)/2:line_spacing=8:enable='between(t,0,2)'`;
+    filters.push(`[${currentVideo}]${hookCardFilter}[hooked]`);
+    currentVideo = 'hooked';
+  }
+  filters.push(`[${currentVideo}]format=yuv420p[vout]`);
+  return filters;
+}
+
+export function buildSceneClipOutputOptions(sceneDuration) {
+  if (!Number.isFinite(sceneDuration) || sceneDuration <= 0) {
+    throw new Error('Scene clip duration must be a positive finite number.');
+  }
+  return [
+    '-y',
+    '-threads', '1',
+    '-filter_threads', '1',
+    '-filter_complex_threads', '1',
+    '-t', sceneDuration.toFixed(3),
+    '-r', String(VIDEO_FPS),
+    '-c:v', 'libx264',
+    '-preset', 'ultrafast',
+    '-crf', '28',
+    '-maxrate', '4M',
+    '-bufsize', '2M',
+    '-pix_fmt', 'yuv420p',
+    '-an',
+  ];
+}
+
+function runFfmpegCommand(command, outputPath, stage) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timeout;
+    const finishWithError = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    };
+    const finishSuccessfully = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve();
+    };
+    timeout = setTimeout(() => {
+      try {
+        command.kill('SIGKILL');
+      } catch (error) {
+        console.error(`[render] Could not terminate FFmpeg during ${stage}:`, error);
+      }
+      finishWithError(new Error(`FFmpeg ${stage} timed out after ${FFMPEG_TIMEOUT_MS / 1000} seconds and was terminated.`));
+    }, FFMPEG_TIMEOUT_MS);
+    command
+      .on('start', (commandLine) => console.info(`[render] FFmpeg ${stage}: ${commandLine}`))
+      .on('error', (error, stdout, stderr) => {
+        const diagnostic = typeof stderr === 'string'
+          ? stderr.split(/\r?\n/).filter(Boolean).slice(-25).join('\n')
+          : '';
+        finishWithError(new Error(`FFmpeg ${stage} failed: ${error.message}${diagnostic ? `\n${diagnostic}` : ''}`, { cause: error }));
+      })
+      .on('end', finishSuccessfully)
+      .save(outputPath);
+  });
+}
+
+async function encodeSceneClip({
+  scene,
+  index,
+  sceneCount,
+  subtitlePath,
+  hookTextPath,
+  hookFont,
+  workDirectory,
+}) {
+  const sceneDuration = scene.end - scene.start;
+  const outputPath = path.join(workDirectory, `scene-clip-${index}-${randomUUID()}.mp4`);
+  const command = ffmpeg().input(scene.mediaPath);
+  command.inputOptions(scene.mediaType === 'image'
+    ? ['-loop', '1', '-framerate', String(VIDEO_FPS)]
+    : ['-stream_loop', '-1']);
+  if (scene.polishPath) {
+    command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
+  }
+  command.complexFilter(buildSceneVideoFilter(
+    scene,
+    index,
+    sceneDuration,
+    subtitlePath,
+    hookTextPath,
+    hookFont,
+  ));
+  command.outputOptions(buildSceneClipOutputOptions(sceneDuration));
+  const start = Date.now();
+  await runFfmpegCommand(command, outputPath, `scene ${index + 1}/${sceneCount}`);
+  console.info(`[render] Scene ${index + 1}/${sceneCount} encoded in ${((Date.now() - start) / 1000).toFixed(1)}s`);
+  return outputPath;
+}
+
+async function concatenateSceneClips(sceneClipPaths, workDirectory) {
+  const listPath = path.join(workDirectory, `scene-list-${randomUUID()}.txt`);
+  const outputPath = path.join(workDirectory, `scenes-${randomUUID()}.mp4`);
+  const entries = sceneClipPaths.map((filePath) =>
+    `file '${path.resolve(filePath).replaceAll('\\', '/').replaceAll("'", "'\\''")}'`);
+  await writeFile(listPath, `${entries.join('\n')}\n`, 'utf8');
+  const command = ffmpeg().input(listPath).inputOptions(['-f', 'concat', '-safe', '0']);
+  command.outputOptions(['-y', '-threads', '1', '-c:v', 'copy', '-an', '-movflags', '+faststart']);
+  await runFfmpegCommand(command, outputPath, 'scene concatenation');
+  return outputPath;
+}
+
+async function mixFinalAudio({
+  videoPath,
+  voiceoverPath,
+  backgroundMusic,
+  soundEffect,
+  voiceoverTempo,
+  durationSeconds,
+  outputPath,
+}) {
+  const command = ffmpeg().input(videoPath).input(voiceoverPath);
+  command.input(backgroundMusic).inputOptions(['-stream_loop', '-1']);
+  if (soundEffect) command.input(soundEffect);
+  const tempoFilter = Math.abs(voiceoverTempo - 1) > 0.001
+    ? `,atempo=${voiceoverTempo.toFixed(6)}`
+    : '';
+  const audioFilters = [
+    `[1:a]aresample=44100,aformat=channel_layouts=mono${tempoFilter},volume=1[voice]`,
+    '[2:a]aresample=44100,aformat=channel_layouts=mono,volume=0.12[bgm]',
+  ];
+  if (soundEffect) {
+    audioFilters.push(
+      '[3:a]aresample=44100,aformat=channel_layouts=mono,atrim=duration=1.5,asetpts=PTS-STARTPTS,volume=0.85[sfx]',
+      '[voice][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
+    );
+  } else {
+    audioFilters.push(
+      '[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
+    );
+  }
+  command.complexFilter(audioFilters);
+  command.outputOptions([
+    '-y',
+    '-threads', '1',
+    '-filter_threads', '1',
+    '-filter_complex_threads', '1',
+    '-map', '0:v:0',
+    '-map', '[aout]',
+    '-c:v', 'copy',
+    '-c:a', 'aac',
+    '-b:a', '128k',
+    '-ac', '1',
+    '-ar', '44100',
+    '-t', String(durationSeconds),
+    '-shortest',
+    '-movflags', '+faststart',
+  ]);
+  await runFfmpegCommand(command, outputPath, 'audio mix and final mux');
 }
 
 export async function renderShort({ voiceoverPath, hook, script, visualMood, subtitleBeats, outputPath }) {
@@ -283,7 +447,6 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       visualMood,
       workDirectory: visualWorkDirectory,
     });
-    const { overlayInputIndices, captionInputIndex } = buildVisualInputLayout(visuals.scenes);
     const allAudioFiles = [...soundEffects, ...audioTracks];
     const musicFilePattern = /(?:ambient|bgm|music|suspense|tension)/i;
     const backgroundMusicFiles = allAudioFiles.filter((file) =>
@@ -312,167 +475,39 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
     const hookFont = boldFontPath
       ? `fontfile='${escapeFilterPath(boldFontPath)}'`
       : "font='Sans'";
-    let hookCardFilter;
-    try {
-      hookCardFilter = `drawbox=x=36:y=345:w=648:h=200:color=black@0.7:t=fill:enable='between(t,0,2)',drawtext=${hookFont}:textfile='${escapeFilterPath(hookTextPath)}':fontcolor=0xFFE600:fontsize=55:borderw=3:bordercolor=black:shadowcolor=black@0.85:shadowx=3:shadowy=4:x=(w-text_w)/2:y=h*0.27+(200-text_h)/2:line_spacing=8:enable='between(t,0,2)'`;
-    } catch (error) {
-      console.warn(`[render] Could not configure the hook card; rendering without it: ${error.message}`);
+    const renderStartedAt = Date.now();
+    const sceneClipPaths = [];
+    global.gc?.();
+    for (const [index, scene] of visuals.scenes.entries()) {
+      const subtitlePath = path.join(visualWorkDirectory, `captions-${index}-${randomUUID()}.ass`);
+      await writeFile(
+        subtitlePath,
+        createAssSubtitleContent(visuals.captions.cues, scene.start, scene.end),
+        'utf8',
+      );
+      sceneClipPaths.push(await encodeSceneClip({
+        scene,
+        index,
+        sceneCount: visuals.scenes.length,
+        subtitlePath,
+        hookTextPath: index === 0 ? hookTextPath : null,
+        hookFont,
+        workDirectory: visualWorkDirectory,
+      }));
+      global.gc?.();
     }
 
-    const createVideoFilter = (includeHookCard) => {
-      const filters = [];
-      const sceneLabels = [];
-      visuals.scenes.forEach((scene, index) => {
-        const sceneDuration = (scene.end - scene.start).toFixed(3);
-        const label = `scene${index}`;
-        filters.push(buildSceneVideoFilter(scene, index, sceneDuration));
-        sceneLabels.push(`[${label}]`);
-      });
-      filters.push(`${sceneLabels.join('')}concat=n=${visuals.scenes.length}:v=1:a=0[vbase]`);
-      let currentVideo = 'vbase';
-      visuals.scenes.forEach((scene, index) => {
-        const inputIndex = overlayInputIndices.get(index);
-        if (inputIndex === undefined) return;
-        const outputLabel = `polished${index}`;
-        filters.push(
-          `[${currentVideo}][${inputIndex}:v]overlay=x='2*sin(t*0.7)':y='3*cos(t*0.55)':shortest=1:eof_action=pass:enable='between(t,${scene.start.toFixed(3)},${scene.end.toFixed(3)})'[${outputLabel}]`,
-        );
-        currentVideo = outputLabel;
-      });
-      const captionRowHeight = visuals.captions.rowHeight;
-      const captionRowExpression = visuals.captions.cues
-        .map((caption, index) =>
-          `if(between(t,${caption.start.toFixed(3)},${caption.end.toFixed(3)}),${index * captionRowHeight},`,
-        )
-        .join('')
-        + `${visuals.captions.cues.length * captionRowHeight}`
-        + ')'.repeat(visuals.captions.cues.length);
-      filters.push(
-        `[${captionInputIndex}:v]crop=${VIDEO_WIDTH}:${captionRowHeight}:0:'${captionRowExpression}'[activecaption]`,
-      );
-      filters.push(`[${currentVideo}][activecaption]overlay=0:850:shortest=1:eof_action=pass[captioned]`);
-      currentVideo = 'captioned';
-      if (includeHookCard && hookCardFilter) {
-        filters.push(`[${currentVideo}]${hookCardFilter}[vhook]`);
-        currentVideo = 'vhook';
-      }
-      filters.push(`[${currentVideo}]format=yuv420p[vout]`);
-      return filters;
-    };
-    const voiceoverInputIndex = captionInputIndex + 1;
-    const musicInputIndex = voiceoverInputIndex + 1;
-    const tempoFilter = Math.abs(voiceoverTiming.tempo - 1) > 0.001
-      ? `,atempo=${voiceoverTiming.tempo.toFixed(6)}`
-      : '';
-    const audioFilters = [
-      `[${voiceoverInputIndex}:a]aresample=44100,aformat=channel_layouts=mono${tempoFilter},volume=1[voice]`,
-      `[${musicInputIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=0.12[bgm]`,
-    ];
-    if (soundEffect) {
-      audioFilters.push(
-        `[${musicInputIndex + 1}:a]aresample=44100,aformat=channel_layouts=mono,atrim=duration=1.5,asetpts=PTS-STARTPTS,volume=0.85[sfx]`,
-        '[voice][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
-      );
-    } else {
-      audioFilters.push(
-        '[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
-      );
-    }
-    const renderVideo = (videoFilters) => new Promise((resolve, reject) => {
-      const command = ffmpeg();
-      let settled = false;
-      let timeout;
-      const finishWithError = (error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        reject(error);
-      };
-      const finishSuccessfully = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        resolve();
-      };
-      visuals.scenes.forEach((scene) => {
-        command.input(scene.mediaPath);
-        command.inputOptions(scene.mediaType === 'image'
-          ? ['-loop', '1', '-framerate', String(VIDEO_FPS)]
-          : ['-stream_loop', '-1']);
-      });
-      for (const scene of visuals.scenes) {
-        if (scene.polishPath) {
-          command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
-        }
-      }
-      command.input(visuals.captions.path).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
-      command.input(voiceoverPath);
-      command.input(backgroundMusic).inputOptions(['-stream_loop', '-1']);
-      if (soundEffect) {
-        command.input(soundEffect);
-      }
-
-      command.complexFilter([...videoFilters, ...audioFilters]);
-      command.outputOptions([
-        '-threads', '1',
-        '-tune', 'fastdecode',
-        '-filter_threads', '1',
-        '-filter_complex_threads', '1',
-        '-map', '[vout]',
-        '-map', '[aout]',
-        '-t', String(voiceDurationSeconds),
-        '-shortest',
-        '-r', String(VIDEO_FPS),
-        '-c:v', 'libx264',
-        '-preset', 'ultrafast',
-        '-crf', '28',
-        '-maxrate', '4M',
-        '-bufsize', '2M',
-        '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac',
-        '-b:a', '128k',
-        '-ac', '1',
-        '-ar', '44100',
-        '-movflags', '+faststart',
-      ]);
-      timeout = setTimeout(() => {
-        try {
-          command.kill('SIGKILL');
-        } catch (error) {
-          console.error('[render] Could not terminate FFmpeg after its timeout:', error);
-        }
-        finishWithError(new Error(`FFmpeg render timed out after ${FFMPEG_TIMEOUT_MS / 1000} seconds and was terminated.`));
-      }, FFMPEG_TIMEOUT_MS);
-      command
-        .on('start', (commandLine) => console.info(`[render] FFmpeg command: ${commandLine}`))
-        .on('error', (error, stdout, stderr) => {
-          const diagnostic = typeof stderr === 'string'
-            ? stderr.split(/\r?\n/).filter(Boolean).slice(-35).join('\n')
-            : '';
-          finishWithError(new Error(`FFmpeg render failed: ${error.message}${diagnostic ? `\n${diagnostic}` : ''}`, { cause: error }));
-        })
-        .on('end', finishSuccessfully)
-        .save(outputPath);
+    const joinedSceneVideo = await concatenateSceneClips(sceneClipPaths, visualWorkDirectory);
+    await mixFinalAudio({
+      videoPath: joinedSceneVideo,
+      voiceoverPath,
+      backgroundMusic,
+      soundEffect,
+      voiceoverTempo: voiceoverTiming.tempo,
+      durationSeconds: voiceDurationSeconds,
+      outputPath,
     });
-
-    let encodeStartedAt = Date.now();
-    try {
-      global.gc?.();
-      console.info('[render] Starting FFmpeg encode...');
-      await renderVideo(createVideoFilter(true));
-      console.info(`[render] FFmpeg finished in ${((Date.now() - encodeStartedAt) / 1000).toFixed(1)}s`);
-    } catch (error) {
-      if (!hookCardFilter || !/drawtext|option ['"].*['"] not found/i.test(error.message)) {
-        throw error;
-      }
-      console.warn(`[render] Hook-card drawtext failed; retrying without the hook overlay: ${error.message}`);
-      await rm(outputPath, { force: true });
-      global.gc?.();
-      encodeStartedAt = Date.now();
-      console.info('[render] Starting FFmpeg encode...');
-      await renderVideo(createVideoFilter(false));
-      console.info(`[render] FFmpeg finished in ${((Date.now() - encodeStartedAt) / 1000).toFixed(1)}s`);
-    }
+    console.info(`[render] Scene pipeline finished in ${((Date.now() - renderStartedAt) / 1000).toFixed(1)}s`);
 
     const result = await stat(outputPath);
     if (!result.isFile() || result.size === 0) {

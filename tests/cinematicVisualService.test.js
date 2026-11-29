@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  createAssSubtitleContent,
   createFallbackPlan,
+  createImageQuotaCache,
+  isZeroImageQuotaError,
   normalizeScenePlan,
   splitCaptionBeats,
 } from '../services/cinematicVisualService.js';
@@ -55,4 +58,34 @@ test('active captions are grouped into at most three words with continuous timin
     caption.text.split(/\s+/u).length <= 3 &&
     (index === 0 || caption.start === captions[index - 1].end),
   ));
+});
+
+test('ASS captions use a centered lower-third 58px bold white style and clip to a scene', () => {
+  const subtitles = createAssSubtitleContent([
+    { start: 2, end: 4, text: 'पहला बीट' },
+    { start: 5, end: 7, text: '{NEXT} BEAT' },
+  ], 3, 6);
+
+  assert.match(subtitles, /PlayResX: 720/);
+  assert.match(subtitles, /PlayResY: 1280/);
+  assert.match(subtitles, /Style: Caption,Arial,58,&H00FFFFFF/);
+  assert.match(subtitles, /,1,3,2,2,40,40,250,1/);
+  assert.match(subtitles, /Dialogue: 0,0:00:00\.00,0:00:01\.00,Caption,,0,0,0,,पहला बीट/);
+  assert.match(subtitles, /Dialogue: 0,0:00:02\.00,0:00:03\.00,Caption,,0,0,0,,\\\{NEXT\\\} BEAT/);
+});
+
+test('zero image quota is cached per API key without suppressing another available key', () => {
+  const cache = createImageQuotaCache();
+  const exhausted = Object.assign(
+    new Error('429 RESOURCE_EXHAUSTED: limit: 0 for model gemini-2.5-flash-preview-image'),
+    { status: 429 },
+  );
+  const available = Object.assign(new Error('429 RESOURCE_EXHAUSTED: limit: 20'), { status: 429 });
+
+  assert.equal(isZeroImageQuotaError(exhausted), true);
+  assert.equal(cache.rememberZeroQuota('primary-key', exhausted), true);
+  assert.equal(cache.rememberZeroQuota('backup-key', available), false);
+  assert.deepEqual(cache.availableKeys(['primary-key', 'backup-key']), ['backup-key']);
+  assert.equal(cache.rememberZeroQuota('backup-key', exhausted), true);
+  assert.deepEqual(cache.availableKeys(['primary-key', 'backup-key']), []);
 });

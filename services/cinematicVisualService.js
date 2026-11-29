@@ -1,17 +1,18 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { GoogleGenAI } from '@google/genai';
-import { runGeminiWithFallback } from './geminiApiKeys.js';
+import { GoogleGenAI, Type } from '@google/genai';
+import { getGeminiApiKeys, getGeminiErrorStatus, runGeminiWithFallback } from './geminiApiKeys.js';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
 export const CINEMATIC_FRAME_WIDTH = 792;
 export const CINEMATIC_FRAME_HEIGHT = 1408;
-const PLAN_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest'];
-const IMAGE_MODEL = 'gemini-2.5-flash-image';
+const PLAN_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const IMAGE_MODEL = 'gemini-2.5-flash-preview-image';
 const IMAGE_PROMPT_SUFFIX = 'Vertical 9:16 composition, photorealistic cinematic art direction, dark moody lighting, rich atmospheric depth, natural film grain, tactile realistic detail, subject framed safely for a mobile screen, no text, no letters, no logos, no watermark.';
+const MAX_STOCK_ASSET_BYTES = 20 * 1024 * 1024;
 const PALETTES = [
   ['#08121d', '#25415b', '#d09052'],
   ['#100b1b', '#41243b', '#cf7758'],
@@ -19,6 +20,59 @@ const PALETTES = [
   ['#17100b', '#51331e', '#e2a35e'],
   ['#0b1021', '#26345a', '#8e719e'],
 ];
+
+export function isZeroImageQuotaError(error) {
+  const details = [];
+  let current = error;
+  for (let depth = 0; current && depth < 5; depth += 1) {
+    if (typeof current.message === 'string') details.push(current.message);
+    current = current.cause;
+  }
+  const message = details.join(' ');
+  return getGeminiErrorStatus(error) === 429
+    && /(?:limit|quota)[\s\S]{0,80}\b0\b/i.test(message);
+}
+
+export function createImageQuotaCache() {
+  const exhaustedKeys = new Set();
+  const fingerprint = (apiKey) => createHash('sha256').update(apiKey).digest('hex');
+  return {
+    availableKeys(apiKeys) {
+      return apiKeys.filter((apiKey) => !exhaustedKeys.has(fingerprint(apiKey)));
+    },
+    rememberZeroQuota(apiKey, error) {
+      if (!isZeroImageQuotaError(error)) return false;
+      exhaustedKeys.add(fingerprint(apiKey));
+      return true;
+    },
+  };
+}
+
+const imageQuotaCache = createImageQuotaCache();
+
+const SCENE_PLAN_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    scenes: {
+      type: Type.ARRAY,
+      minItems: '4',
+      maxItems: '5',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          start: { type: Type.NUMBER },
+          end: { type: Type.NUMBER },
+          visualBeat: { type: Type.STRING },
+          prompt: { type: Type.STRING },
+        },
+        required: ['start', 'end', 'visualBeat', 'prompt'],
+        maxProperties: '4',
+      },
+    },
+  },
+  required: ['scenes'],
+  maxProperties: '1',
+};
 
 function parseJsonResponse(response, label) {
   const text = response.text?.trim();
@@ -106,7 +160,11 @@ export async function planCinematicScenes({ script, durationSeconds, visualMood 
         return client.models.generateContent({
           model,
           contents: prompt,
-          config: { responseMimeType: 'application/json', temperature: 0.5 },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: SCENE_PLAN_RESPONSE_SCHEMA,
+            temperature: 0.5,
+          },
         });
       },
     });
@@ -121,25 +179,35 @@ export async function planCinematicScenes({ script, durationSeconds, visualMood 
 }
 
 async function generateImage(prompt) {
+  const apiKeys = imageQuotaCache.availableKeys(getGeminiApiKeys());
+  if (!apiKeys.length) {
+    throw new Error('Gemini image generation is skipped because all configured keys have a cached zero quota.');
+  }
   const { value } = await runGeminiWithFallback({
     models: [IMAGE_MODEL],
-    maxRetries: 3,
+    apiKeys,
+    maxRetries: Math.min(3, apiKeys.length - 1),
     invoke: async ({ apiKey }) => {
-      const client = new GoogleGenAI({
-        apiKey,
-        httpOptions: { timeout: 20000, retryOptions: { attempts: 1 } },
-      });
-      const response = await client.models.generateContent({
-        model: IMAGE_MODEL,
-        contents: prompt,
-        config: {
-          responseModalities: ['TEXT', 'IMAGE'],
-          imageConfig: { aspectRatio: '9:16', imageSize: '1K' },
-        },
-      });
-      const imagePart = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data);
-      if (!imagePart?.inlineData?.data) throw new Error('Gemini image model returned no image data.');
-      return Buffer.from(imagePart.inlineData.data, 'base64');
+      try {
+        const client = new GoogleGenAI({
+          apiKey,
+          httpOptions: { timeout: 20000, retryOptions: { attempts: 1 } },
+        });
+        const response = await client.models.generateContent({
+          model: IMAGE_MODEL,
+          contents: prompt,
+          config: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: { aspectRatio: '9:16', imageSize: '1K' },
+          },
+        });
+        const imagePart = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data);
+        if (!imagePart?.inlineData?.data) throw new Error('Gemini image model returned no image data.');
+        return Buffer.from(imagePart.inlineData.data, 'base64');
+      } catch (error) {
+        imageQuotaCache.rememberZeroQuota(apiKey, error);
+        throw error;
+      }
     },
   });
   return { bytes: value };
@@ -262,96 +330,205 @@ function splitCaptionBeats(subtitleBeats) {
   return cues;
 }
 
-function drawCaption(context, text, centerY) {
-  context.font = '900 64px Arial';
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.lineJoin = 'round';
-  context.lineWidth = 9;
-  context.strokeStyle = '#050505';
-  context.fillStyle = '#ffffff';
-  context.shadowColor = 'rgba(0,0,0,0.82)';
-  context.shadowBlur = 10;
-  context.shadowOffsetX = 0;
-  context.shadowOffsetY = 5;
-  const words = text.toLocaleUpperCase().split(/\s+/u);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word;
-    if (line && context.measureText(next).width > WIDTH - 80) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = next;
-    }
+function formatAssTime(seconds) {
+  const centiseconds = Math.max(0, Math.round(seconds * 100));
+  const hours = Math.floor(centiseconds / 360000);
+  const minutes = Math.floor((centiseconds % 360000) / 6000);
+  const wholeSeconds = Math.floor((centiseconds % 6000) / 100);
+  const fraction = centiseconds % 100;
+  return `${hours}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(fraction).padStart(2, '0')}`;
+}
+
+function escapeAssText(text) {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\{/g, '\\{')
+    .replace(/\}/g, '\\}')
+    .replace(/\r?\n/g, '\\N');
+}
+
+export function createAssSubtitleContent(cues, sceneStart = 0, sceneEnd = Number.POSITIVE_INFINITY) {
+  const dialogue = cues.flatMap((cue) => {
+    const start = Math.max(cue.start, sceneStart) - sceneStart;
+    const end = Math.min(cue.end, sceneEnd) - sceneStart;
+    if (end <= start) return [];
+    return [`Dialogue: 0,${formatAssTime(start)},${formatAssTime(end)},Caption,,0,0,0,,${escapeAssText(cue.text)}`];
+  });
+  return [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${WIDTH}`,
+    `PlayResY: ${HEIGHT}`,
+    'ScaledBorderAndShadow: yes',
+    'WrapStyle: 0',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Caption,Arial,58,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,3,2,2,40,40,250,1',
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...dialogue,
+    '',
+  ].join('\n');
+}
+
+function createStockQuery(visualBeat) {
+  return visualBeat.replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 100);
+}
+
+function formatStockError(error) {
+  let message = error instanceof Error ? error.message : 'Unknown stock-provider error.';
+  for (const apiKey of [process.env.PEXELS_API_KEY, process.env.PIXABAY_API_KEY]) {
+    if (apiKey?.trim()) message = message.replaceAll(apiKey.trim(), '[redacted]');
   }
-  if (line) lines.push(line);
-  const lineHeight = 76;
-  lines.forEach((captionLine, index) => {
-    const y = centerY + (index - (lines.length - 1) / 2) * lineHeight;
-    context.strokeText(captionLine, WIDTH / 2, y, WIDTH - 70);
-    context.fillText(captionLine, WIDTH / 2, y, WIDTH - 70);
-  });
+  return message.replace(/(https?:\/\/[^\s?]+)\?[^\s]*/g, '$1?[redacted]');
 }
 
-function drawCaptionAtlas(cues) {
-  const rowHeight = 200;
-  const canvas = createCanvas(WIDTH, rowHeight * (cues.length + 1));
-  const context = canvas.getContext('2d');
-  cues.forEach((cue, index) => {
-    drawCaption(context, cue.text, index * rowHeight + rowHeight / 2);
-  });
-  return { bytes: canvas.toBuffer('image/png'), rowHeight };
+async function downloadStockAsset(url, targetPath, allowedDomain) {
+  const parsedUrl = new URL(url);
+  if (
+    parsedUrl.protocol !== 'https:' ||
+    (parsedUrl.hostname !== allowedDomain && !parsedUrl.hostname.endsWith(`.${allowedDomain}`))
+  ) {
+    throw new Error('Stock provider returned an unsupported asset URL.');
+  }
+  const response = await fetch(parsedUrl, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`Stock asset download returned HTTP ${response.status}.`);
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_STOCK_ASSET_BYTES) {
+    console.warn('[visuals] Skipping a stock asset larger than the per-scene 20 MB limit.');
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Stock provider returned an empty asset response.');
+  const chunks = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_STOCK_ASSET_BYTES) {
+      await reader.cancel();
+      console.warn('[visuals] Skipping a stock asset larger than the per-scene 20 MB limit.');
+      return null;
+    }
+    chunks.push(Buffer.from(value));
+  }
+  if (!totalBytes) throw new Error('Stock provider returned an empty asset response.');
+  await writeFile(targetPath, Buffer.concat(chunks, totalBytes));
+  return targetPath;
 }
 
-async function fetchPexelsVideo(visualBeat, targetPath) {
+async function fetchPexelsVideo(query, workDirectory, index) {
   const apiKey = process.env.PEXELS_API_KEY?.trim();
-  if (!apiKey) return null;
-  const query = visualBeat.replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 100);
-  if (!query) return null;
-
+  if (!apiKey || !query) return null;
   try {
     const searchResponse = await fetch(
       `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=1`,
-      { headers: { Authorization: apiKey }, signal: AbortSignal.timeout(12000) },
+      { headers: { Authorization: apiKey }, signal: AbortSignal.timeout(8000) },
     );
-    if (!searchResponse.ok) throw new Error(`Pexels search returned HTTP ${searchResponse.status}.`);
+    if (!searchResponse.ok) throw new Error(`Pexels returned HTTP ${searchResponse.status}.`);
     const search = await searchResponse.json();
-    const video = search.videos?.[0];
-    const videoFile = video?.video_files
+    const videoFile = search.videos?.[0]?.video_files
       ?.filter((file) => file.file_type === 'video/mp4' && file.width && file.height > file.width && file.width <= 1080)
       .sort((left, right) => right.width - left.width)[0];
     if (!videoFile?.link) return null;
-
-    const videoResponse = await fetch(videoFile.link, { signal: AbortSignal.timeout(20000) });
-    if (!videoResponse.ok) throw new Error(`Pexels video download returned HTTP ${videoResponse.status}.`);
-    const contentLength = Number(videoResponse.headers.get('content-length'));
-    if (Number.isFinite(contentLength) && contentLength > 20 * 1024 * 1024) {
-      console.warn('[visuals] Skipping a Pexels clip larger than the per-scene 20 MB limit.');
-      return null;
-    }
-    const reader = videoResponse.body?.getReader();
-    if (!reader) throw new Error('Pexels returned an empty video response.');
-    const chunks = [];
-    let totalBytes = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > 20 * 1024 * 1024) {
-        await reader.cancel();
-        console.warn('[visuals] Skipping a Pexels clip larger than the per-scene 20 MB limit.');
-        return null;
-      }
-      chunks.push(Buffer.from(value));
-    }
-    await writeFile(targetPath, Buffer.concat(chunks, totalBytes));
-    return targetPath;
+    const targetPath = path.join(workDirectory, `stock-video-${index}-${randomUUID()}.mp4`);
+    return await downloadStockAsset(videoFile.link, targetPath, 'pexels.com');
   } catch (error) {
-    console.warn(`[visuals] Pexels fallback failed: ${error.message}`);
+    console.warn(`[visuals] Pexels video fallback failed: ${formatStockError(error)}`);
     return null;
   }
+}
+
+async function fetchPixabayVideo(query, workDirectory, index) {
+  const apiKey = process.env.PIXABAY_API_KEY?.trim();
+  if (!apiKey || !query) return null;
+  try {
+    const searchUrl = new URL('https://pixabay.com/api/videos/');
+    searchUrl.searchParams.set('key', apiKey);
+    searchUrl.searchParams.set('q', query);
+    searchUrl.searchParams.set('orientation', 'vertical');
+    searchUrl.searchParams.set('per_page', '1');
+    const searchResponse = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
+    if (!searchResponse.ok) throw new Error(`Pixabay returned HTTP ${searchResponse.status}.`);
+    const search = await searchResponse.json();
+    const videoFile = Object.values(search.hits?.[0]?.videos ?? {})
+      .filter((file) => file.url && file.width && file.height > file.width && file.width <= 1080)
+      .sort((left, right) => right.width - left.width)[0];
+    if (!videoFile?.url) return null;
+    const targetPath = path.join(workDirectory, `stock-video-${index}-${randomUUID()}.mp4`);
+    return await downloadStockAsset(videoFile.url, targetPath, 'pixabay.com');
+  } catch (error) {
+    console.warn(`[visuals] Pixabay video fallback failed: ${formatStockError(error)}`);
+    return null;
+  }
+}
+
+async function fetchPexelsPhoto(query, workDirectory, index) {
+  const apiKey = process.env.PEXELS_API_KEY?.trim();
+  if (!apiKey || !query) return null;
+  try {
+    const searchUrl = new URL('https://api.pexels.com/v1/search');
+    searchUrl.searchParams.set('query', query);
+    searchUrl.searchParams.set('orientation', 'portrait');
+    searchUrl.searchParams.set('per_page', '1');
+    const searchResponse = await fetch(searchUrl, {
+      headers: { Authorization: apiKey },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!searchResponse.ok) throw new Error(`Pexels returned HTTP ${searchResponse.status}.`);
+    const search = await searchResponse.json();
+    const photo = search.photos?.find((item) => item.height > item.width && item.src?.portrait);
+    if (!photo?.src?.portrait) return null;
+    const targetPath = path.join(workDirectory, `stock-photo-${index}-${randomUUID()}.jpg`);
+    return await downloadStockAsset(photo.src.portrait, targetPath, 'pexels.com');
+  } catch (error) {
+    console.warn(`[visuals] Pexels photo fallback failed: ${formatStockError(error)}`);
+    return null;
+  }
+}
+
+async function fetchPixabayPhoto(query, workDirectory, index) {
+  const apiKey = process.env.PIXABAY_API_KEY?.trim();
+  if (!apiKey || !query) return null;
+  try {
+    const searchUrl = new URL('https://pixabay.com/api/');
+    searchUrl.searchParams.set('key', apiKey);
+    searchUrl.searchParams.set('q', query);
+    searchUrl.searchParams.set('image_type', 'photo');
+    searchUrl.searchParams.set('orientation', 'vertical');
+    searchUrl.searchParams.set('per_page', '1');
+    searchUrl.searchParams.set('safesearch', 'true');
+    const searchResponse = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
+    if (!searchResponse.ok) throw new Error(`Pixabay returned HTTP ${searchResponse.status}.`);
+    const search = await searchResponse.json();
+    const photo = search.hits?.find((item) => item.imageHeight > item.imageWidth && item.largeImageURL);
+    if (!photo?.largeImageURL) return null;
+    const targetPath = path.join(workDirectory, `stock-photo-${index}-${randomUUID()}.jpg`);
+    return await downloadStockAsset(photo.largeImageURL, targetPath, 'pixabay.com');
+  } catch (error) {
+    console.warn(`[visuals] Pixabay photo fallback failed: ${formatStockError(error)}`);
+    return null;
+  }
+}
+
+async function fetchStockVisual(visualBeat, workDirectory, index) {
+  const query = createStockQuery(visualBeat);
+  const providers = [
+    () => fetchPexelsVideo(query, workDirectory, index),
+    () => fetchPixabayVideo(query, workDirectory, index),
+    () => fetchPexelsPhoto(query, workDirectory, index),
+    () => fetchPixabayPhoto(query, workDirectory, index),
+  ];
+  for (const fetchVisual of providers) {
+    const mediaPath = await fetchVisual();
+    if (!mediaPath) continue;
+    const mediaType = path.extname(mediaPath).toLowerCase() === '.mp4' ? 'video' : 'image';
+    return { mediaPath, mediaType };
+  }
+  return null;
 }
 
 export async function createCinematicVisuals({ script, durationSeconds, subtitleBeats, visualMood, workDirectory }) {
@@ -362,7 +539,6 @@ export async function createCinematicVisuals({ script, durationSeconds, subtitle
 
   for (const [index, scene] of scenes.entries()) {
     const mediaPath = path.join(workDirectory, `scene-${index}-${randomUUID()}.jpg`);
-    let mediaType = 'image';
     if (!imageGenerationUnavailable) {
       try {
         const image = await generateImage(scene.prompt);
@@ -370,19 +546,25 @@ export async function createCinematicVisuals({ script, durationSeconds, subtitle
           throw new Error('AI image generation returned an image larger than the 15 MB per-scene limit.');
         }
         await writeImageKeyframe(mediaPath, image.bytes, index);
-        mediaScenes.push({ ...scene, mediaPath, mediaType, cameraMotion: true });
+        mediaScenes.push({ ...scene, mediaPath, mediaType: 'image', cameraMotion: true });
         global.gc?.();
         continue;
       } catch (error) {
         imageGenerationUnavailable = true;
-        console.warn(`[visuals] AI image generation unavailable; switching to visual fallbacks: ${error.message}`);
+        console.warn(`[visuals] AI image generation unavailable; switching to stock visuals: ${error.message}`);
       }
     }
 
-    const pexelsPath = path.join(workDirectory, `pexels-${index}-${randomUUID()}.mp4`);
-    const videoPath = await fetchPexelsVideo(scene.visualBeat, pexelsPath);
-    if (videoPath) {
-      mediaScenes.push({ ...scene, mediaPath: videoPath, mediaType: 'video' });
+    const stockVisual = await fetchStockVisual(scene.visualBeat, workDirectory, index);
+    if (stockVisual?.mediaType === 'video') {
+      mediaScenes.push({ ...scene, ...stockVisual });
+      global.gc?.();
+      continue;
+    }
+    if (stockVisual?.mediaType === 'image') {
+      const stockFramePath = path.join(workDirectory, `stock-frame-${index}-${randomUUID()}.jpg`);
+      await writeImageKeyframe(stockFramePath, await readFile(stockVisual.mediaPath), index);
+      mediaScenes.push({ ...scene, mediaPath: stockFramePath, mediaType: 'image', cameraMotion: true });
       global.gc?.();
       continue;
     }
@@ -405,13 +587,10 @@ export async function createCinematicVisuals({ script, durationSeconds, subtitle
   }
 
   const captionCues = splitCaptionBeats(subtitleBeats);
-  const captionPath = path.join(workDirectory, `captions-${randomUUID()}.png`);
-  const captionAtlas = drawCaptionAtlas(captionCues);
-  await writeFile(captionPath, captionAtlas.bytes);
 
   return {
     scenes: polishedScenes,
-    captions: { cues: captionCues, path: captionPath, rowHeight: captionAtlas.rowHeight },
+    captions: { cues: captionCues },
   };
 }
 

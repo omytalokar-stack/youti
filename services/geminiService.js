@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import { getGeminiErrorStatus, runGeminiWithFallback } from './geminiApiKeys.js';
 import {
   formatRecentVideoTopics,
@@ -7,13 +7,53 @@ import {
   selectTopicDirection,
 } from './scriptService.js';
 
-const SCRIPT_MODELS = [
-  'gemini-flash-lite-latest',
-  'gemini-3-flash-preview',
-  'gemini-3.1-flash-lite',
-  'gemini-3.8-flash',
-];
-const CHAT_MODELS = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const CHAT_MODELS = SCRIPT_MODELS;
+const SCRIPT_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    hook: { type: Type.STRING },
+    script: { type: Type.STRING },
+    title: { type: Type.STRING },
+    description: { type: Type.STRING },
+    tags: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      minItems: '1',
+      maxItems: '10',
+    },
+    subtitleBeats: {
+      type: Type.ARRAY,
+      minItems: '1',
+      maxItems: '30',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          start: { type: Type.NUMBER },
+          end: { type: Type.NUMBER },
+          text: { type: Type.STRING },
+          highlightedWord: { type: Type.STRING },
+        },
+        required: ['start', 'end', 'text', 'highlightedWord'],
+        maxProperties: '4',
+      },
+    },
+  },
+  required: ['hook', 'script', 'title', 'description', 'tags', 'subtitleBeats'],
+  maxProperties: '6',
+};
+const DIAGNOSIS_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    diagnosis: { type: Type.STRING },
+    hookAngle: { type: Type.STRING },
+    visualMood: { type: Type.STRING },
+    pacing: { type: Type.STRING },
+    experimentNote: { type: Type.STRING },
+  },
+  required: ['diagnosis', 'hookAngle', 'visualMood', 'pacing', 'experimentNote'],
+  maxProperties: '5',
+};
 
 const META_INSTRUCTION_LINE = /^\s*(?:(?:system|voiceover|narration|script|tts)\s+)?(?:instructions?\s*:|(?:do not|don't)\s+(?:translate|add|omit|read|repeat|say|include)\b|read\s+(?:this|the following)\b|say\s+exactly\b|return\s+only\b)/i;
 const SCRIPT_LABEL = /^\s*(?:system instructions?|hook|narration|voiceover|voice-over|script|spoken text|dialogue|tts|output)\s*:\s*/i;
@@ -113,6 +153,7 @@ export async function diagnoseChannelPerformance(recentVideoMetrics) {
     {
       systemInstruction: 'You are a cautious YouTube Shorts analytics coach. Use only the metrics provided. Recommend one measurable next-video experiment that changes hook angle, visual mood, and pacing without promising reach.',
       responseMimeType: 'application/json',
+      responseSchema: DIAGNOSIS_RESPONSE_SCHEMA,
       temperature: 0.2,
     },
     CHAT_MODELS,
@@ -151,6 +192,7 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     'You are Dimag AI, a YouTube Shorts writing assistant.',
     'Create an original short-form video concept and return only valid JSON with exactly these fields:',
     '{"hook":"string","script":"string","title":"string","description":"string","tags":["string"],"subtitleBeats":[{"start":0,"end":2,"text":"spoken phrase","highlightedWord":"word"}]}.',
+    'Follow the supplied response schema exactly; do not add fields or wrap the JSON in markdown.',
     'Choose one specific topic yourself from the channel niche and context; do not ask the user for a topic. Prefer reliable, well-established facts and avoid precise claims you cannot support.',
     `TOPIC DIRECTION: Use the category "${topicDirection.category}" and explore this sub-niche: "${topicDirection.subNiche}". Choose a specific, factual angle that is not covered by the recent history.`,
     'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 56 to 64 words (target 19 to 23 seconds at normal TTS speed). Count only spoken words in script.',
@@ -180,6 +222,7 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     {
       systemInstruction,
       responseMimeType: 'application/json',
+      responseSchema: SCRIPT_RESPONSE_SCHEMA,
       temperature: 0.9,
     },
     SCRIPT_MODELS,
@@ -282,6 +325,6 @@ export async function generateChatResponse(prompt) {
   }
   return {
     response: response.text,
-    model: model === CHAT_MODELS[0] ? 'Gemini 3.8 Flash' : 'Gemini 3.1 Flash-Lite',
+    model: model === CHAT_MODELS[0] ? 'Gemini 2.5 Flash' : 'Gemini 2.5 Flash-Lite',
   };
 }

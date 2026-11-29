@@ -1,48 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildSceneVideoFilter, buildVisualInputLayout } from '../services/renderService.js';
+import {
+  buildSceneClipOutputOptions,
+  buildSceneVideoFilter,
+} from '../services/renderService.js';
 
-test('buildVisualInputLayout assigns extra FFmpeg inputs only to video-polish overlays', () => {
-  const layout = buildVisualInputLayout([
-    { mediaType: 'image' },
-    { mediaType: 'video', polishPath: 'video-polish-1.png' },
-    { mediaType: 'image' },
-    { mediaType: 'video', polishPath: 'video-polish-2.png' },
-  ]);
+test('scene clips use a bounded encode duration and the low-cost H.264 preset', () => {
+  const options = buildSceneClipOutputOptions(4.5);
 
-  assert.deepEqual([...layout.overlayInputIndices], [[1, 4], [3, 5]]);
-  assert.equal(layout.captionInputIndex, 6);
+  assert.deepEqual(options.slice(options.indexOf('-t'), options.indexOf('-r')), ['-t', '4.500']);
+  assert.ok(options.includes('ultrafast'));
+  assert.ok(options.includes('28'));
+  assert.ok(options.includes('1'));
+  assert.throws(() => buildSceneClipOutputOptions(0), /positive finite number/);
 });
 
-test('buildVisualInputLayout places captions directly after scene inputs when no overlays are needed', () => {
-  const layout = buildVisualInputLayout([
-    { mediaType: 'image' },
-    { mediaType: 'image' },
-  ]);
+test('still scenes use simple crop and ASS filters without a concat or caption atlas graph', () => {
+  const filter = buildSceneVideoFilter(
+    { mediaType: 'image', cameraMotion: true },
+    2,
+    4.5,
+    'captions.ass',
+  ).join(';');
 
-  assert.deepEqual([...layout.overlayInputIndices], []);
-  assert.equal(layout.captionInputIndex, 2);
-});
-
-test('AI still scenes use a moving crop instead of per-frame zoom scaling', () => {
-  const filter = buildSceneVideoFilter({ mediaType: 'image', cameraMotion: true }, 2, '4.500');
-
-  assert.match(filter, /^\[2:v\]crop=720:1280:/);
-  assert.match(filter, /,setsar=1,trim=duration=4\.500/);
-  assert.doesNotMatch(filter, /scale=|zoompan/);
+  assert.match(filter, /^\[0:v\]crop=720:1280:/);
+  assert.match(filter, /trim=duration=4\.500/);
+  assert.match(filter, /ass=filename='.*captions\.ass'/);
+  assert.match(filter, /format=yuv420p\[vout\]/);
+  assert.doesNotMatch(filter, /concat=|if\(between\(t,/);
 });
 
 test('static fallback scenes avoid expensive per-frame camera motion', () => {
-  const filter = buildSceneVideoFilter({ mediaType: 'image' }, 0, '4.500');
+  const filter = buildSceneVideoFilter(
+    { mediaType: 'image' },
+    0,
+    4.5,
+    'captions.ass',
+  ).join(';');
 
   assert.match(filter, /^\[0:v\]crop=720:1280,setsar=1/);
   assert.doesNotMatch(filter, /sin\(|cos\(|zoompan/);
 });
 
-test('video fallback scenes are normalized before the same moving crop', () => {
-  const filter = buildSceneVideoFilter({ mediaType: 'video' }, 1, '5.000');
+test('stock video scenes normalize before the moving crop and preserve the first-scene hook card', () => {
+  const filter = buildSceneVideoFilter(
+    { mediaType: 'video', polishPath: 'polish.png' },
+    0,
+    5,
+    'captions.ass',
+    'hook.txt',
+  ).join(';');
 
   assert.match(filter, /scale=792:1408:force_original_aspect_ratio=increase,crop=792:1408,fps=24,crop=720:1280/);
-  assert.match(filter, /,setsar=1,trim=duration=5\.000/);
-  assert.doesNotMatch(filter, /sin\(|cos\(/);
+  assert.match(filter, /\[base\]\[1:v\]overlay/);
+  assert.match(filter, /ass=filename='.*captions\.ass'/);
+  assert.match(filter, /drawtext=.*hook\.txt/);
+  assert.doesNotMatch(filter, /concat=|if\(between\(t,/);
 });
