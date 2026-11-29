@@ -61,6 +61,7 @@ export interface PublishedShort {
   privacyStatus: PublishPrivacy;
   durationSeconds: number;
   uploadedAt: string;
+  learningWarning?: string;
 }
 
 export interface ChatMessage {

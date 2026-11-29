@@ -413,7 +413,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const isPublic = result.privacyStatus === 'public';
       addToast(
         isPublic ? 'Short published publicly' : 'Private draft created',
-        result.title,
+        result.learningWarning ? `${result.title}. ${result.learningWarning}` : result.title,
         'success',
         { label: isPublic ? 'Watch on YouTube' : 'Review private draft', href: result.url },
       );

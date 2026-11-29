@@ -52,7 +52,7 @@ export async function publishAutomatedShort(channelId) {
     const channel = await runPublishStage('loading-youtube-channel', () => fetchChannelSummary(channelId));
     const recentVideos = await runPublishStage('loading-recent-video-history', () =>
       fetchRecentVideoTopics(channelId));
-    const { learning } = await runPublishStage('learning-from-channel-analytics', () =>
+    const { learning, learningWarning } = await runPublishStage('learning-from-channel-analytics', () =>
       refreshChannelBrain(memory, channelId));
     const generated = await runPublishStage('generating-short-script', () =>
       generateAutomatedShort(memory, channel, recentVideos, learning));
@@ -103,6 +103,7 @@ export async function publishAutomatedShort(channelId) {
       privacyStatus: uploaded.privacyStatus,
       durationSeconds: rendered.durationSeconds,
       uploadedAt: memory.lastAutonomousRun.toISOString(),
+      ...(learningWarning ? { learningWarning } : {}),
     };
   } catch (error) {
     pipelineError = error;

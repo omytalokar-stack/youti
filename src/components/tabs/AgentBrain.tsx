@@ -154,6 +154,11 @@ export const AgentBrain: React.FC = () => {
               : 'Only you can view this draft; it is not publicly visible.'}
             {' '}Duration: {publishedShort.durationSeconds.toFixed(1)} seconds.
           </p>
+          {publishedShort.learningWarning && (
+            <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+              Learning note: {publishedShort.learningWarning}
+            </p>
+          )}
           <a href={publishedShort.url} target="_blank" rel="noreferrer" className="text-sm text-indigo-500 underline">
             {publishedShort.privacyStatus === 'public' ? 'Watch your public Short' : 'Review your private draft'}
           </a>
