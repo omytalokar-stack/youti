@@ -370,7 +370,7 @@ export async function createCinematicVisuals({ script, durationSeconds, subtitle
           throw new Error('AI image generation returned an image larger than the 15 MB per-scene limit.');
         }
         await writeImageKeyframe(mediaPath, image.bytes, index);
-        mediaScenes.push({ ...scene, mediaPath, mediaType });
+        mediaScenes.push({ ...scene, mediaPath, mediaType, cameraMotion: true });
         global.gc?.();
         continue;
       } catch (error) {

@@ -213,7 +213,10 @@ export function buildSceneVideoFilter(scene, index, sceneDuration) {
   const videoSourceFilters = scene.mediaType === 'video'
     ? `scale=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT}:force_original_aspect_ratio=increase,crop=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT},fps=${VIDEO_FPS},`
     : '';
-  return `[${index}:v]${videoSourceFilters}crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:'${panX}':'${panY}',setsar=1,trim=duration=${sceneDuration},setpts=PTS-STARTPTS[scene${index}]`;
+  const sceneCrop = scene.cameraMotion === true
+    ? `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:'${panX}':'${panY}'`
+    : `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}`;
+  return `[${index}:v]${videoSourceFilters}${sceneCrop},setsar=1,trim=duration=${sceneDuration},setpts=PTS-STARTPTS[scene${index}]`;
 }
 
 export async function renderShort({ voiceoverPath, hook, script, visualMood, subtitleBeats, outputPath }) {
