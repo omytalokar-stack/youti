@@ -13,7 +13,7 @@ import {
 import { normalizeSeoMetadata } from './seoMetadata.js';
 import { createNarrationSegments } from './cinematicVisualService.js';
 
-const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
 const CHAT_MODELS = SCRIPT_MODELS;
 const SCRIPT_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -486,6 +486,10 @@ export async function generateChatResponse(prompt) {
   }
   return {
     response: response.text,
-    model: model === CHAT_MODELS[0] ? 'Gemini 3.8 Flash' : 'Gemini 3.5 Flash-Lite',
+    model: {
+      'gemini-2.5-flash': 'Gemini 2.5 Flash',
+      'gemini-2.5-flash-lite': 'Gemini 2.5 Flash-Lite',
+      'gemini-2.0-flash': 'Gemini 2.0 Flash',
+    }[model] ?? model,
   };
 }

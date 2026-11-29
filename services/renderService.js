@@ -416,6 +416,103 @@ async function mixFinalAudio({
   await runFfmpegCommand(command, outputPath, 'audio mix and final mux', timeoutMs);
 }
 
+export function buildVectorRenderCommand({
+  scenes,
+  voiceoverPath,
+  backgroundMusic,
+  soundEffect,
+  voiceoverTempo,
+  durationSeconds,
+}) {
+  if (
+    !Array.isArray(scenes) ||
+    scenes.length === 0 ||
+    !scenes.every((scene) => (
+      scene?.mediaType === 'frames' &&
+      scene.overlaysBaked === true &&
+      typeof scene.mediaPath === 'string' &&
+      Number.isFinite(scene.start) &&
+      Number.isFinite(scene.end) &&
+      scene.end > scene.start
+    ))
+  ) {
+    throw new Error('Combined vector encoding requires baked frame scenes with valid time ranges.');
+  }
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    throw new Error('Combined vector encoding requires a positive finite duration.');
+  }
+  if (!Number.isFinite(voiceoverTempo) || voiceoverTempo <= 0) {
+    throw new Error('Voiceover tempo must be a positive finite number.');
+  }
+
+  const command = ffmpeg();
+  for (const scene of scenes) {
+    command.input(scene.mediaPath).inputOptions([
+      '-framerate',
+      String(scene.frameRate ?? VIDEO_FPS),
+      '-start_number',
+      '0',
+    ]);
+  }
+  const voiceIndex = scenes.length;
+  const musicIndex = voiceIndex + 1;
+  const soundEffectIndex = musicIndex + 1;
+  command.input(voiceoverPath);
+  command.input(backgroundMusic).inputOptions(['-stream_loop', '-1']);
+  if (soundEffect) command.input(soundEffect);
+
+  const videoLabels = scenes.map((scene, index) => {
+    const sceneDuration = (scene.end - scene.start).toFixed(3);
+    return `[${index}:v]trim=duration=${sceneDuration},fps=${VIDEO_FPS},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[scene${index}]`;
+  });
+  const concatInputs = scenes.map((_, index) => `[scene${index}]`).join('');
+  const audioTempoFilter = Math.abs(voiceoverTempo - 1) > 0.001
+    ? `,atempo=${voiceoverTempo.toFixed(6)}`
+    : '';
+  const audioFilters = [
+    `[${voiceIndex}:a]aresample=44100,aformat=channel_layouts=mono${audioTempoFilter},volume=1[voice]`,
+    `[${musicIndex}:a]aresample=44100,aformat=channel_layouts=mono,volume=0.12[bgm]`,
+  ];
+  if (soundEffect) {
+    audioFilters.push(
+      `[${soundEffectIndex}:a]aresample=44100,aformat=channel_layouts=mono,atrim=duration=1.5,asetpts=PTS-STARTPTS,volume=0.85[sfx]`,
+      '[voice][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
+    );
+  } else {
+    audioFilters.push(
+      '[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]',
+    );
+  }
+  command.complexFilter([
+    ...videoLabels,
+    `${concatInputs}concat=n=${scenes.length}:v=1:a=0[vout]`,
+    ...audioFilters,
+  ]);
+  command.outputOptions([
+    '-y',
+    '-threads', '1',
+    '-filter_threads', '1',
+    '-filter_complex_threads', '1',
+    '-map', '[vout]',
+    '-map', '[aout]',
+    '-t', String(durationSeconds),
+    '-r', String(VIDEO_FPS),
+    '-c:v', 'libx264',
+    '-preset', 'ultrafast',
+    '-crf', '28',
+    '-maxrate', '4M',
+    '-bufsize', '2M',
+    '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac',
+    '-b:a', '128k',
+    '-ac', '1',
+    '-ar', '44100',
+    '-shortest',
+    '-movflags', '+faststart',
+  ]);
+  return command;
+}
+
 export async function generateSceneCodeWithFallback({
   script,
   durationSeconds,
@@ -550,48 +647,68 @@ export async function renderShort({
       }
       return Math.min(VIDEO_ENCODE_TIMEOUT_MS, remaining);
     };
-    const sceneClipPaths = [];
+    const vectorScenes = visuals.scenes.length > 0 && visuals.scenes.every((scene) => (
+      scene.mediaType === 'frames' && scene.overlaysBaked
+    ));
     global.gc?.();
-    for (const [index, scene] of visuals.scenes.entries()) {
-      let subtitlePath;
-      if (!scene.overlaysBaked) {
-        subtitlePath = path.join(visualWorkDirectory, `captions-${index}-${randomUUID()}.ass`);
-        await writeFile(
+    if (vectorScenes) {
+      const command = buildVectorRenderCommand({
+        scenes: visuals.scenes,
+        voiceoverPath,
+        backgroundMusic,
+        soundEffect,
+        voiceoverTempo: voiceoverTiming.tempo,
+        durationSeconds: voiceDurationSeconds,
+      });
+      await runFfmpegCommand(
+        command,
+        outputPath,
+        'combined vector video and audio encode',
+        getRemainingEncodeTime(),
+      );
+    } else {
+      const sceneClipPaths = [];
+      for (const [index, scene] of visuals.scenes.entries()) {
+        let subtitlePath;
+        if (!scene.overlaysBaked) {
+          subtitlePath = path.join(visualWorkDirectory, `captions-${index}-${randomUUID()}.ass`);
+          await writeFile(
+            subtitlePath,
+            createAssSubtitleContent(visuals.captions.cues, scene.start, scene.end),
+            'utf8',
+          );
+        }
+        sceneClipPaths.push(await encodeSceneClip({
+          scene,
+          index,
+          sceneCount: visuals.scenes.length,
           subtitlePath,
-          createAssSubtitleContent(visuals.captions.cues, scene.start, scene.end),
-          'utf8',
-        );
+          hookTextPath: index === 0 ? hookTextPath : null,
+          hookFont,
+          workDirectory: visualWorkDirectory,
+          timeoutMs: getRemainingEncodeTime(),
+        }));
+        global.gc?.();
       }
-      sceneClipPaths.push(await encodeSceneClip({
-        scene,
-        index,
-        sceneCount: visuals.scenes.length,
-        subtitlePath,
-        hookTextPath: index === 0 ? hookTextPath : null,
-        hookFont,
-        workDirectory: visualWorkDirectory,
-        timeoutMs: getRemainingEncodeTime(),
-      }));
-      global.gc?.();
-    }
 
-    const joinedSceneVideo = sceneClipPaths.length === 1
-      ? sceneClipPaths[0]
-      : await concatenateSceneClips(
-          sceneClipPaths,
-          visualWorkDirectory,
-          getRemainingEncodeTime(),
-        );
-    await mixFinalAudio({
-      videoPath: joinedSceneVideo,
-      voiceoverPath,
-      backgroundMusic,
-      soundEffect,
-      voiceoverTempo: voiceoverTiming.tempo,
-      durationSeconds: voiceDurationSeconds,
-      outputPath,
-      timeoutMs: getRemainingEncodeTime(),
-    });
+      const joinedSceneVideo = sceneClipPaths.length === 1
+        ? sceneClipPaths[0]
+        : await concatenateSceneClips(
+            sceneClipPaths,
+            visualWorkDirectory,
+            getRemainingEncodeTime(),
+          );
+      await mixFinalAudio({
+        videoPath: joinedSceneVideo,
+        voiceoverPath,
+        backgroundMusic,
+        soundEffect,
+        voiceoverTempo: voiceoverTiming.tempo,
+        durationSeconds: voiceDurationSeconds,
+        outputPath,
+        timeoutMs: getRemainingEncodeTime(),
+      });
+    }
     if (Date.now() >= encodeDeadline) {
       throw new Error(`FFmpeg encode pipeline exceeded ${TOTAL_ENCODE_TIMEOUT_MS / 1000} seconds.`);
     }
