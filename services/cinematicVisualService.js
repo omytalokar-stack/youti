@@ -809,7 +809,79 @@ function drawCallout(context, scene, timeSeconds) {
   context.restore();
 }
 
-export function renderVectorSceneFrame(scene, sceneIndex, timeSeconds, durationSeconds, quality = FRAME_JPEG_QUALITY) {
+function wrapCanvasText(context, text, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const word of text.trim().split(/\s+/u).filter(Boolean)) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && context.measureText(candidate).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function drawHookCard(context, text) {
+  if (!text) return;
+  context.save();
+  context.font = '700 55px Arial';
+  const lines = wrapCanvasText(context, text, 590);
+  const lineHeight = 62;
+  const centerY = 445;
+  context.fillStyle = 'rgba(0, 0, 0, 0.7)';
+  context.fillRect(36, 345, 648, 200);
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.lineJoin = 'round';
+  context.lineWidth = 3;
+  context.strokeStyle = '#000000';
+  context.fillStyle = '#FFE600';
+  context.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  context.shadowOffsetX = 3;
+  context.shadowOffsetY = 4;
+  const firstLineY = centerY - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((line, index) => {
+    const y = firstLineY + index * lineHeight;
+    context.strokeText(line, WIDTH / 2, y, 600);
+    context.fillText(line, WIDTH / 2, y, 600);
+  });
+  context.restore();
+}
+
+function drawCaption(context, text) {
+  if (!text) return;
+  context.save();
+  context.font = '700 58px Arial';
+  const lines = wrapCanvasText(context, text, WIDTH - 80);
+  const lineHeight = 64;
+  const centerY = HEIGHT - 250;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.lineJoin = 'round';
+  context.lineWidth = 6;
+  context.strokeStyle = '#000000';
+  context.fillStyle = '#FFFFFF';
+  const firstLineY = centerY - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((line, index) => {
+    const y = firstLineY + index * lineHeight;
+    context.strokeText(line, WIDTH / 2, y, WIDTH - 80);
+    context.fillText(line, WIDTH / 2, y, WIDTH - 80);
+  });
+  context.restore();
+}
+
+export function renderVectorSceneFrame(
+  scene,
+  sceneIndex,
+  timeSeconds,
+  durationSeconds,
+  quality = FRAME_JPEG_QUALITY,
+  overlays = {},
+) {
   if (!scene || !scene.backdrop || !Array.isArray(scene.actors) || scene.actors.length === 0) {
     throw new Error('A vector scene requires a backdrop and at least one actor.');
   }
@@ -838,6 +910,8 @@ export function renderVectorSceneFrame(scene, sceneIndex, timeSeconds, durationS
     drawActor(context, actor, index, sceneIndex, timeSeconds);
   }
   drawCallout(context, scene, timeSeconds);
+  if (overlays.hookText) drawHookCard(context, overlays.hookText);
+  if (overlays.caption) drawCaption(context, overlays.caption);
   return canvas.toBuffer('image/jpeg', quality);
 }
 
@@ -870,7 +944,7 @@ export async function createVectorSceneFrames({
   return { mediaPath: pattern, mediaType: 'frames', frameRate };
 }
 
-async function createVectorStoryFrames(scenes, durationSeconds, workDirectory) {
+async function createVectorStoryFrames(scenes, durationSeconds, workDirectory, { captions, hookText }) {
   const frameCount = Math.ceil(durationSeconds * CINEMATIC_FRAME_RATE);
   if (frameCount < 1 || frameCount > MAX_STORY_FRAMES) {
     throw new Error(`Vector story is limited to ${MAX_STORY_FRAMES} total keyframes.`);
@@ -885,11 +959,18 @@ async function createVectorStoryFrames(scenes, durationSeconds, workDirectory) {
     }
     const scene = scenes[sceneIndex];
     const framePath = path.join(workDirectory, `vector-story-${String(frameIndex).padStart(6, '0')}.jpg`);
+    const caption = captions.find((cue) => storyTime >= cue.start && storyTime < cue.end)?.text;
+    const overlays = {
+      caption,
+      hookText: storyTime < 2 ? hookText : '',
+    };
     let frame = renderVectorSceneFrame(
       scene,
       sceneIndex,
       Math.max(0, storyTime - scene.start),
       scene.end - scene.start,
+      FRAME_JPEG_QUALITY,
+      overlays,
     );
     if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
       frame = renderVectorSceneFrame(
@@ -898,6 +979,7 @@ async function createVectorStoryFrames(scenes, durationSeconds, workDirectory) {
         Math.max(0, storyTime - scene.start),
         scene.end - scene.start,
         18,
+        overlays,
       );
     }
     if (totalBytes + frame.length > MAX_TEMP_FRAME_BYTES) {
@@ -985,6 +1067,7 @@ export async function createCinematicVisuals({
   visualMood,
   sceneCode,
   workDirectory,
+  hookText,
 }) {
   await mkdir(workDirectory, { recursive: true });
   const narrationSegments = createNarrationSegments(script, durationSeconds, subtitleBeats);
@@ -993,16 +1076,21 @@ export async function createCinematicVisuals({
   if (!normalizedScenes && sceneCode) {
     console.warn('[visuals] Gemini returned invalid scene code; using keyword-driven story visuals.');
   }
-  const rendered = await createVectorStoryFrames(storyScenes, durationSeconds, workDirectory);
+  const captions = splitCaptionBeats(subtitleBeats);
+  const rendered = await createVectorStoryFrames(storyScenes, durationSeconds, workDirectory, {
+    captions,
+    hookText,
+  });
   return {
     scenes: [{
       ...rendered,
       start: 0,
       end: durationSeconds,
       cameraMotion: false,
+      overlaysBaked: true,
     }],
     storyScenes,
-    captions: { cues: splitCaptionBeats(subtitleBeats) },
+    captions: { cues: captions },
   };
 }
 

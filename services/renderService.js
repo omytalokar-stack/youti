@@ -296,14 +296,16 @@ export function buildSceneClipCommand({
   if (scene.polishPath) {
     command.input(scene.polishPath).inputOptions(['-loop', '1', '-framerate', String(VIDEO_FPS)]);
   }
-  command.complexFilter(buildSceneVideoFilter(
-    scene,
-    index,
-    sceneDuration,
-    subtitlePath,
-    hookTextPath,
-    hookFont,
-  ), ['vout']);
+  if (!scene.overlaysBaked) {
+    command.complexFilter(buildSceneVideoFilter(
+      scene,
+      index,
+      sceneDuration,
+      subtitlePath,
+      hookTextPath,
+      hookFont,
+    ), ['vout']);
+  }
   command.outputOptions(buildSceneClipOutputOptions(sceneDuration));
   return command;
 }
@@ -502,9 +504,6 @@ export async function renderShort({
   const generatedAudioPaths = [];
 
   try {
-    hookTextPath = path.join(TEMP_DIRECTORY, `hook-${randomUUID()}.txt`);
-    await writeFile(hookTextPath, splitHookLines(hook?.trim() || fittedSubtitleBeats[0].text), 'utf8');
-    const boldFontPath = await findBoldFont();
     const audioExtensions = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac']);
     const [soundEffects, audioTracks] = await Promise.all([
       listFiles(SFX_DIRECTORY, audioExtensions),
@@ -523,7 +522,17 @@ export async function renderShort({
       visualMood,
       sceneCode: generatedSceneCode,
       workDirectory: visualWorkDirectory,
+      hookText: splitHookLines(hook?.trim() || fittedSubtitleBeats[0].text),
     });
+    let hookFont;
+    if (visuals.scenes.some((scene) => !scene.overlaysBaked)) {
+      hookTextPath = path.join(TEMP_DIRECTORY, `hook-${randomUUID()}.txt`);
+      await writeFile(hookTextPath, splitHookLines(hook?.trim() || fittedSubtitleBeats[0].text), 'utf8');
+      const boldFontPath = await findBoldFont();
+      hookFont = boldFontPath
+        ? `fontfile='${escapeFilterPath(boldFontPath)}'`
+        : "font='Sans'";
+    }
     const allAudioFiles = [...soundEffects, ...audioTracks];
     const musicFilePattern = /(?:ambient|bgm|music|suspense|tension)/i;
     const backgroundMusicFiles = allAudioFiles.filter((file) =>
@@ -549,19 +558,19 @@ export async function renderShort({
     if (!soundEffect) {
       console.info('[render] No SFX asset found; rendering voiceover with ducked background music only.');
     }
-    const hookFont = boldFontPath
-      ? `fontfile='${escapeFilterPath(boldFontPath)}'`
-      : "font='Sans'";
     const renderStartedAt = Date.now();
     const sceneClipPaths = [];
     global.gc?.();
     for (const [index, scene] of visuals.scenes.entries()) {
-      const subtitlePath = path.join(visualWorkDirectory, `captions-${index}-${randomUUID()}.ass`);
-      await writeFile(
-        subtitlePath,
-        createAssSubtitleContent(visuals.captions.cues, scene.start, scene.end),
-        'utf8',
-      );
+      let subtitlePath;
+      if (!scene.overlaysBaked) {
+        subtitlePath = path.join(visualWorkDirectory, `captions-${index}-${randomUUID()}.ass`);
+        await writeFile(
+          subtitlePath,
+          createAssSubtitleContent(visuals.captions.cues, scene.start, scene.end),
+          'utf8',
+        );
+      }
       sceneClipPaths.push(await encodeSceneClip({
         scene,
         index,

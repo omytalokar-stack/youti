@@ -39,6 +39,24 @@ test('scene clip commands explicitly map the labeled video output', () => {
   assert.deepEqual(argumentsList.slice(mapIndex, mapIndex + 2), ['-map', '[vout]']);
 });
 
+test('pre-rendered vector frames skip expensive per-frame FFmpeg filters', () => {
+  const command = buildSceneClipCommand({
+    scene: {
+      mediaPath: 'vector-story-%06d.jpg',
+      mediaType: 'frames',
+      frameRate: CINEMATIC_FRAME_RATE,
+      overlaysBaked: true,
+    },
+    index: 0,
+    sceneDuration: 24,
+  });
+  const argumentsList = command._getArguments();
+
+  assert.ok(argumentsList.includes(String(CINEMATIC_FRAME_RATE)));
+  assert.ok(argumentsList.includes('ultrafast'));
+  assert.ok(!argumentsList.includes('-filter_complex'));
+});
+
 test('scene clips use a bounded encode duration and the low-cost H.264 preset', () => {
   const options = buildSceneClipOutputOptions(4.5);
 

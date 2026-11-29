@@ -12,7 +12,7 @@ import {
 } from './scriptService.js';
 import { normalizeSeoMetadata } from './seoMetadata.js';
 
-const SCRIPT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const SCRIPT_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 const CHAT_MODELS = SCRIPT_MODELS;
 const SCRIPT_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -568,6 +568,6 @@ export async function generateChatResponse(prompt) {
   }
   return {
     response: response.text,
-    model: model === CHAT_MODELS[0] ? 'Gemini 2.5 Flash' : 'Gemini 2.5 Flash-Lite',
+    model: model === CHAT_MODELS[0] ? 'Gemini 3.8 Flash' : 'Gemini 3.5 Flash-Lite',
   };
 }

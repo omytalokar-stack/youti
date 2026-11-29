@@ -159,12 +159,14 @@ test('24-second story renders every custom beat within frame-size and time budge
       visualMood: 'dark, atmospheric and suspenseful',
       sceneCode: createSceneCode(beats),
       workDirectory,
+      hookText: 'SOCH BADLO',
     });
     const elapsedMs = performance.now() - startedAt;
     const frames = await readdir(workDirectory);
 
     assert.equal(visuals.storyScenes.length, beats.length);
     assert.equal(visuals.scenes.length, 1);
+    assert.equal(visuals.scenes[0].overlaysBaked, true);
     assert.equal(visuals.scenes[0].frameRate, CINEMATIC_FRAME_RATE);
     assert.equal(visuals.scenes[0].frameCount, 192);
     assert.equal(frames.length, 192);
