@@ -1,156 +1,191 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { loadImage } from '@napi-rs/canvas';
 import {
+  CINEMATIC_FRAME_RATE,
   createAssSubtitleContent,
+  createCinematicVisuals,
+  createFallbackPlan,
   createNarrationSegments,
   createVectorSceneFrames,
-  createFallbackPlan,
-  inferPropType,
-  inferSceneType,
-  normalizeScenePlan,
+  normalizeSceneCode,
   renderVectorSceneFrame,
   splitCaptionBeats,
 } from '../services/cinematicVisualService.js';
 
-const SCENE_TYPES = [
-  'hero_silhouette',
-  'split_comparison',
-  'mind_spotlight',
-  'timeline_reveal',
-];
-
-function createScene(sceneType) {
-  return {
-    sceneType,
-    narrationSlice: 'A focused thinker sees a new pattern',
-    propType: 'brain',
-    visualBadge: 'BRAIN TRAP',
-    subject: 'A focused thinker sees a new pattern',
-    prop: 'neural core',
-    leftLabel: 'USUAL',
-    rightLabel: 'SMART',
-    steps: ['NOTICE', 'CONNECT', 'UNDERSTAND', 'REVEAL'],
-  };
+function createBeats() {
+  return [
+    { start: 0, end: 4, text: 'Bheed mein soch badli' },
+    { start: 4, end: 8, text: 'Waqt ne raaz khola' },
+    { start: 8, end: 12, text: 'Dimaag ne jaal toda' },
+    { start: 12, end: 16, text: 'Sahi chunav jeet dilata' },
+    { start: 16, end: 20, text: 'Akela insaan aage badha' },
+    { start: 20, end: 24, text: 'Nayi soch raasta banati' },
+  ];
 }
 
-test('fallback scene plan covers the complete duration with contiguous vector story beats', () => {
-  const scenes = createFallbackPlan(
-    'People choose calm instead fear. Rule one protects your focus. The brain shapes every memory. A leader builds power through discipline. Habits become the path to success.',
-    20,
-    'cold and mysterious',
-  );
-
-  assert.equal(scenes.length, 5);
-  assert.equal(scenes[0].start, 0);
-  assert.equal(scenes.at(-1).end, 20);
-  assert.deepEqual(
-    scenes.map(({ narrationSlice }) => narrationSlice).join(' ').split(/\s+/u),
-    'People choose calm instead fear. Rule one protects your focus. The brain shapes every memory. A leader builds power through discipline. Habits become the path to success.'.split(/\s+/u),
-  );
-  assert.ok(scenes.every((scene, index) =>
-    scene.end > scene.start &&
-    (index === 0 || scene.start === scenes[index - 1].end) &&
-    SCENE_TYPES.includes(scene.sceneType) &&
-    scene.subject &&
-    ['brain', 'clock', 'crown', 'scale', 'stairs', 'shield', 'flame'].includes(scene.propType) &&
-    scene.visualBadge.split(/\s+/u).length >= 2 &&
-    scene.visualBadge.split(/\s+/u).length <= 3,
-  ));
-});
-
-test('scene plan validation accepts four exact beats and rejects gaps or incomplete duration', () => {
-  const script = 'People choose calm instead fear. Rule one protects your focus. The brain shapes every memory. A leader builds power through discipline.';
-  const narrationSegments = createNarrationSegments(script, 20, [], 4);
-  const candidate = narrationSegments.map((segment, index) => ({
-    ...segment,
-    visualBeat: segment.narrationSlice,
-    visualBadge: ['CHOICE VS FEAR', 'RULE ONE', 'BRAIN TRAP', 'POWER SHIFT'][index],
-    sceneType: inferSceneType(segment.narrationSlice),
-    propType: inferPropType(segment.narrationSlice),
-    subject: segment.narrationSlice,
-    leftLabel: 'USUAL',
-    rightLabel: 'SMART',
-    steps: ['Notice', 'Connect', 'Reveal'],
-    prompt: `A detailed cinematic vector shot of ${segment.narrationSlice}.`,
+function createSceneCode(beats = createBeats()) {
+  return beats.map((beat, index) => ({
+    ...beat,
+    narrationSlice: beat.text,
+    backdrop: {
+      colors: ['#08121D', '#243B53', ['#E5AE69', '#79C5EE', '#DFBD73'][index % 3]],
+      geometry: ['palace_pillars', 'city_night', 'neural_void', 'mountain_peak', 'storm_clouds', 'minimal_studio'][index % 6],
+      lightRays: 8,
+      particles: 12,
+    },
+    actors: [{
+      x: 42 + (index % 3) * 8,
+      y: 76,
+      scale: 0.85,
+      pose: ['thinking', 'walking', 'pointing', 'reaching_up', 'meditating', 'standing'][index],
+      highlight: true,
+      motion: { dx: 0.7, dy: 0.4, pulse: 0.04 },
+    }, {
+      x: 77,
+      y: 78,
+      scale: 0.58,
+      pose: 'crowded',
+      highlight: false,
+      motion: { dx: 0.2, dy: 0.2, pulse: 0.02 },
+    }],
+    elements: [{
+      icon: ['brain_waves', 'hourglass', 'broken_chain', 'balance_scale', 'golden_crown', 'book_scroll'][index],
+      x: 74,
+      y: 42,
+      size: 18,
+      color: '#E5AE69',
+      animation: 'pulse',
+    }],
+    connectors: [{
+      type: 'arrow',
+      x1: 50,
+      y1: 58,
+      x2: 74,
+      y2: 42,
+      color: '#79C5EE',
+      animation: 'flow',
+    }],
+    callout: { text: 'DIMAAGI RAAZ' },
   }));
-  const scenes = normalizeScenePlan(candidate, 20, narrationSegments);
+}
 
-  assert.equal(scenes.length, 4);
-  assert.equal(scenes.at(-1).end, 20);
-  assert.equal(scenes[0].sceneType, 'split_comparison');
-  assert.equal(scenes[1].sceneType, 'timeline_reveal');
-  assert.equal(normalizeScenePlan(candidate.map((scene, index) => ({
-    ...scene,
-    start: scene.start + (index === 1 ? 1 : 0),
-  })), 20, narrationSegments), null);
-  assert.equal(normalizeScenePlan(candidate.slice(0, 3), 20, narrationSegments), null);
-  assert.equal(normalizeScenePlan(candidate.map((scene, index) => ({
-    ...scene,
-    narrationSlice: index === 1 ? 'rewritten phrase' : scene.narrationSlice,
-  })), 20, narrationSegments), null);
-  assert.equal(normalizeScenePlan(candidate.map((scene, index) => ({
-    ...scene,
-    sceneType: index === 1 ? 'random_shapes' : scene.sceneType,
-  })), 20, narrationSegments), null);
-  assert.equal(normalizeScenePlan(candidate.map((scene, index) => ({
-    ...scene,
-    propType: index === 1 ? 'clock' : scene.propType,
-  })), 20, narrationSegments), null);
-});
+test('narration segmentation preserves every exact timestamped spoken beat', () => {
+  const beats = createBeats();
+  const script = beats.map(({ text }) => text).join(' ');
+  const scenes = createNarrationSegments(script, 24, beats);
 
-test('narration slices use valid matching subtitle timestamps when available', () => {
-  const segments = createNarrationSegments('A B C D E F G H I J', 10, [
-    { start: 0, end: 2, text: 'A B' },
-    { start: 2, end: 4, text: 'C D' },
-    { start: 4, end: 6, text: 'E F' },
-    { start: 6, end: 8, text: 'G H' },
-    { start: 8, end: 10, text: 'I J' },
-  ]);
-  assert.deepEqual(segments.map(({ start, end, narrationSlice }) => [start, end, narrationSlice]), [
-    [0, 2, 'A B'],
-    [2, 4, 'C D'],
-    [4, 6, 'E F'],
-    [6, 8, 'G H'],
-    [8, 10, 'I J'],
+  assert.deepEqual(scenes.map(({ start, end, narrationSlice }) => [start, end, narrationSlice]), [
+    [0, 4, beats[0].text],
+    [4, 8, beats[1].text],
+    [8, 12, beats[2].text],
+    [12, 16, beats[3].text],
+    [16, 20, beats[4].text],
+    [20, 24, beats[5].text],
   ]);
 });
 
-test('all four vector story types render full-size animated frames with changing motion', async () => {
-  for (const [index, sceneType] of SCENE_TYPES.entries()) {
-    const scene = createScene(sceneType);
-    const initial = renderVectorSceneFrame(scene, index, 0, 2);
-    const moving = renderVectorSceneFrame(scene, index, 1, 2);
-    const image = await loadImage(initial);
+test('keyword fallback changes actors, geometry, props, and labels to match each beat', () => {
+  const script = 'Bheed mein woh akela sochta hai. Waqt ka jaal sabko rokta hai. Sahi chunav se jeet milti hai.';
+  const beats = [
+    { start: 0, end: 4, text: 'Bheed mein woh akela sochta hai.' },
+    { start: 4, end: 8, text: 'Waqt ka jaal sabko rokta hai.' },
+    { start: 8, end: 12, text: 'Sahi chunav se jeet milti hai.' },
+  ];
+  const scenes = createFallbackPlan(script, 12, 'dark and curious', beats);
 
-    assert.equal(image.width, 768);
-    assert.equal(image.height, 1366);
-    assert.notDeepEqual(moving, initial, `${sceneType} should visibly animate over time`);
+  assert.equal(scenes.length, beats.length);
+  assert.equal(scenes[0].actors.length, 5);
+  assert.ok(scenes[0].actors.some(({ highlight }) => highlight));
+  assert.ok(scenes[0].elements.some(({ icon }) => icon === 'target_bullseye'));
+  assert.ok(scenes[1].elements.some(({ icon }) => icon === 'hourglass'));
+  assert.ok(scenes[1].elements.some(({ icon }) => icon === 'broken_chain'));
+  assert.ok(scenes[2].elements.some(({ icon }) => icon === 'balance_scale'));
+  assert.deepEqual(
+    scenes.map(({ backdrop }) => backdrop.geometry),
+    ['neural_void', 'city_night', 'mountain_peak'],
+  );
+  assert.ok(scenes.every(({ callout }) => callout.text.trim().split(/\s+/u).length >= 2));
+  assert.ok(scenes.every((scene) => !('sceneType' in scene)));
+});
+
+test('scene-code validation rejects rewritten narration and unsafe drawing data', () => {
+  const beats = createBeats();
+  const script = beats.map(({ text }) => text).join(' ');
+  const segments = createNarrationSegments(script, 24, beats);
+  const valid = createSceneCode(beats);
+
+  assert.equal(normalizeSceneCode(valid, 24, segments).length, beats.length);
+  assert.equal(normalizeSceneCode(valid.slice(0, -1), 24, segments), null);
+  assert.equal(normalizeSceneCode(valid.map((scene, index) => ({
+    ...scene,
+    narrationSlice: index === 1 ? 'different spoken text' : scene.narrationSlice,
+  })), 24, segments), null);
+  assert.equal(normalizeSceneCode(valid.map((scene, index) => index === 2
+    ? { ...scene, elements: [{ ...scene.elements[0], color: 'url(javascript:alert(1))' }] }
+    : scene), 24, segments), null);
+});
+
+test('dynamic vector frames render at 720x1280 and animate without executable scene code', async () => {
+  const scene = createFallbackPlan(
+    'Dimaag waqt ka jaal pehchanta hai.',
+    4,
+    'dark',
+    [{ start: 0, end: 4, text: 'Dimaag waqt ka jaal pehchanta hai.' }],
+  )[0];
+  const still = renderVectorSceneFrame(scene, 0, 0, 4);
+  const moving = renderVectorSceneFrame(scene, 0, 1, 4);
+  const image = await loadImage(still);
+
+  assert.equal(image.width, 720);
+  assert.equal(image.height, 1280);
+  assert.notDeepEqual(moving, still);
+});
+
+test('24-second story renders every custom beat within frame-size and time budgets', async () => {
+  const beats = createBeats();
+  const script = beats.map(({ text }) => text).join(' ');
+  const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'dimag-dynamic-vector-'));
+  const startedAt = performance.now();
+  try {
+    const visuals = await createCinematicVisuals({
+      script,
+      durationSeconds: 24,
+      subtitleBeats: beats,
+      visualMood: 'dark, atmospheric and suspenseful',
+      sceneCode: createSceneCode(beats),
+      workDirectory,
+    });
+    const elapsedMs = performance.now() - startedAt;
+    const frames = await readdir(workDirectory);
+
+    assert.equal(visuals.storyScenes.length, beats.length);
+    assert.equal(visuals.scenes.length, 1);
+    assert.equal(visuals.scenes[0].frameRate, CINEMATIC_FRAME_RATE);
+    assert.equal(visuals.scenes[0].frameCount, 192);
+    assert.equal(frames.length, 192);
+    assert.ok(visuals.scenes[0].frameBytes < 5_000_000);
+    assert.ok(elapsedMs < 15_000, `Synthetic scene render took ${elapsedMs.toFixed(0)}ms`);
+  } finally {
+    await rm(workDirectory, { recursive: true, force: true });
   }
 });
 
-test('all supported vector props and visual badges render cleanly', () => {
-  const props = ['brain', 'clock', 'crown', 'scale', 'stairs', 'shield', 'flame'];
-  const frames = props.map((propType, index) =>
-    renderVectorSceneFrame({ ...createScene('mind_spotlight'), propType }, index, 0, 2),
-  );
-  const alternateBadge = renderVectorSceneFrame({
-    ...createScene('mind_spotlight'),
-    visualBadge: 'RULE NUMBER ONE',
-  }, 0, 0, 2);
-
-  assert.ok(frames.every((frame) => frame.length > 10_000));
-  assert.notDeepEqual(alternateBadge, frames[0]);
-});
-
-test('vector scene sequences write the frame pattern used by FFmpeg', async () => {
+test('single-scene frame sequences retain the FFmpeg image-pattern convention', async () => {
   const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'dimag-vector-test-'));
+  const scene = createFallbackPlan(
+    'Waqt sab kuch badalta hai.',
+    0.25,
+    'dark',
+    [],
+  )[0];
   try {
     const result = await createVectorSceneFrames({
-      scene: createScene('timeline_reveal'),
+      scene,
       sceneIndex: 3,
       durationSeconds: 0.25,
       workDirectory,
@@ -165,39 +200,6 @@ test('vector scene sequences write the frame pattern used by FFmpeg', async () =
       'vector-scene-3-000000.jpg',
       'vector-scene-3-000001.jpg',
     ]);
-  } finally {
-    await rm(workDirectory, { recursive: true, force: true });
-  }
-});
-
-test('24-second mixed vector storyboard keeps temporary frames below 5 MB', async () => {
-  const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'dimag-vector-budget-'));
-  const scenes = [
-    { ...createScene('hero_silhouette'), propType: 'crown', visualBadge: 'MINDSET SHIFT' },
-    { ...createScene('split_comparison'), propType: 'scale', visualBadge: 'CHOICE VS FEAR' },
-    { ...createScene('mind_spotlight'), propType: 'brain', visualBadge: 'BRAIN TRAP' },
-    { ...createScene('timeline_reveal'), propType: 'stairs', visualBadge: 'RULE NUMBER ONE' },
-    { ...createScene('hero_silhouette'), propType: 'flame', visualBadge: 'POWER SHIFT' },
-  ];
-
-  try {
-    for (const [index, scene] of scenes.entries()) {
-      await createVectorSceneFrames({
-        scene,
-        sceneIndex: index,
-        durationSeconds: 4.8,
-        workDirectory,
-        frameRate: 8,
-      });
-    }
-
-    const filenames = await readdir(workDirectory);
-    const totalBytes = (await Promise.all(
-      filenames.map(async (filename) => (await stat(path.join(workDirectory, filename))).size),
-    )).reduce((total, size) => total + size, 0);
-
-    assert.equal(filenames.length, 195);
-    assert.ok(totalBytes < 5_000_000, `Temporary frames used ${totalBytes} bytes`);
   } finally {
     await rm(workDirectory, { recursive: true, force: true });
   }

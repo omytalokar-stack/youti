@@ -12,6 +12,7 @@ import {
   createAssSubtitleContent,
   createCinematicVisuals,
 } from './cinematicVisualService.js';
+import { generateCinematicSceneCode } from './geminiService.js';
 import { fitSubtitleBeatsToDuration } from './subtitleTiming.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,6 +23,7 @@ const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const MIN_DURATION_SECONDS = 18;
 const MAX_DURATION_SECONDS = 24;
 const FFMPEG_TIMEOUT_MS = 180 * 1000;
+const VIDEO_ENCODE_TIMEOUT_MS = 15 * 1000;
 const VIDEO_WIDTH = 720;
 const VIDEO_HEIGHT = 1280;
 const VIDEO_FPS = 24;
@@ -305,7 +307,7 @@ export function buildSceneClipCommand({
   return command;
 }
 
-function runFfmpegCommand(command, outputPath, stage) {
+function runFfmpegCommand(command, outputPath, stage, timeoutMs = FFMPEG_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timeout;
@@ -327,8 +329,8 @@ function runFfmpegCommand(command, outputPath, stage) {
       } catch (error) {
         console.error(`[render] Could not terminate FFmpeg during ${stage}:`, error);
       }
-      finishWithError(new Error(`FFmpeg ${stage} timed out after ${FFMPEG_TIMEOUT_MS / 1000} seconds and was terminated.`));
-    }, FFMPEG_TIMEOUT_MS);
+      finishWithError(new Error(`FFmpeg ${stage} timed out after ${timeoutMs / 1000} seconds and was terminated.`));
+    }, timeoutMs);
     command
       .on('start', (commandLine) => console.info(`[render] FFmpeg ${stage}: ${commandLine}`))
       .on('error', (error, stdout, stderr) => {
@@ -362,7 +364,12 @@ async function encodeSceneClip({
     hookFont,
   });
   const start = Date.now();
-  await runFfmpegCommand(command, outputPath, `scene ${index + 1}/${sceneCount}`);
+  await runFfmpegCommand(
+    command,
+    outputPath,
+    `scene ${index + 1}/${sceneCount}`,
+    VIDEO_ENCODE_TIMEOUT_MS,
+  );
   console.info(`[render] Scene ${index + 1}/${sceneCount} encoded in ${((Date.now() - start) / 1000).toFixed(1)}s`);
   return outputPath;
 }
@@ -428,7 +435,15 @@ async function mixFinalAudio({
   await runFfmpegCommand(command, outputPath, 'audio mix and final mux');
 }
 
-export async function renderShort({ voiceoverPath, hook, script, visualMood, subtitleBeats, outputPath }) {
+export async function renderShort({
+  voiceoverPath,
+  hook,
+  script,
+  visualMood,
+  subtitleBeats,
+  outputPath,
+  sceneCode,
+}) {
   if (!Array.isArray(subtitleBeats) || subtitleBeats.length === 0) {
     throw new Error('At least one timestamped subtitle beat is required to render a Short.');
   }
@@ -471,11 +486,18 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       listFiles(SFX_DIRECTORY, audioExtensions),
       listFiles(AUDIO_DIRECTORY, audioExtensions),
     ]);
+    const generatedSceneCode = sceneCode ?? await generateCinematicSceneCode({
+      script,
+      durationSeconds: voiceDurationSeconds,
+      subtitleBeats: fittedSubtitleBeats,
+      visualMood,
+    });
     const visuals = await createCinematicVisuals({
       script,
       durationSeconds: voiceDurationSeconds,
       subtitleBeats: fittedSubtitleBeats,
       visualMood,
+      sceneCode: generatedSceneCode,
       workDirectory: visualWorkDirectory,
     });
     const allAudioFiles = [...soundEffects, ...audioTracks];
@@ -528,7 +550,9 @@ export async function renderShort({ voiceoverPath, hook, script, visualMood, sub
       global.gc?.();
     }
 
-    const joinedSceneVideo = await concatenateSceneClips(sceneClipPaths, visualWorkDirectory);
+    const joinedSceneVideo = sceneClipPaths.length === 1
+      ? sceneClipPaths[0]
+      : await concatenateSceneClips(sceneClipPaths, visualWorkDirectory);
     await mixFinalAudio({
       videoPath: joinedSceneVideo,
       voiceoverPath,
