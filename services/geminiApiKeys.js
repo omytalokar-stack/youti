@@ -10,9 +10,7 @@ const RETRYABLE_CODES = new Set([
 const KEY_FAILURE_STATUSES = new Set([401, 403, 429]);
 const DEFAULT_TEXT_MODELS = Object.freeze([
   'gemini-3.8-flash',
-  'gemini-3.8-flash-lite',
   'gemini-3.5-flash',
-  'gemini-2.5-flash',
 ]);
 let nextKeyIndex = 0;
 
@@ -176,7 +174,7 @@ export async function runGeminiWithFallback({
   if (typeof invoke !== 'function') {
     throw new Error('A Gemini request function is required.');
   }
-  const retryLimit = maxRetries ?? (apiKeys.length * models.length) - 1;
+  const retryLimit = maxRetries ?? Math.min(1, (apiKeys.length * models.length) - 1);
   if (!Number.isInteger(retryLimit) || retryLimit < 0 || retryLimit >= apiKeys.length * models.length) {
     throw new Error('Gemini fallback retries must be within the configured key/model pair count.');
   }

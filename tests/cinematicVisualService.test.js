@@ -6,7 +6,9 @@ import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { loadImage } from '@napi-rs/canvas';
 import {
+  CINEMATIC_FRAME_HEIGHT,
   CINEMATIC_FRAME_RATE,
+  CINEMATIC_FRAME_WIDTH,
   createAssSubtitleContent,
   createCinematicVisuals,
   createFallbackPlan,
@@ -149,8 +151,8 @@ test('custom Canvas code executes in the restricted VM without exposing host fun
   const fallbackFrame = renderVectorSceneFrame(fallback, 0, 1, 6, 24);
   const image = await loadImage(customFrame);
 
-  assert.equal(image.width, 720);
-  assert.equal(image.height, 1280);
+  assert.equal(image.width, 540);
+  assert.equal(image.height, 960);
   assert.notDeepEqual(customFrame, fallbackFrame);
 });
 
@@ -174,7 +176,7 @@ test('hook text uses three or four complete words without ellipsis or mid-word t
   assert.equal(normalizeHookText('Soch badlo'), 'Yeh baat jaan lo');
 });
 
-test('24-second story renders four continuous, captioned scenes within the frame and time budgets', async () => {
+test('24-second offline story renders one captioned sequence within the frame and time budgets', async () => {
   const { script, subtitleBeats } = createStory();
   const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'dimag-four-act-vector-'));
   const startedAt = performance.now();
@@ -184,7 +186,6 @@ test('24-second story renders four continuous, captioned scenes within the frame
       durationSeconds: 24,
       subtitleBeats,
       visualMood: 'dark, atmospheric and suspenseful',
-      sceneCode: createSceneCode(script, subtitleBeats),
       workDirectory,
       hookText: 'SOCH BADLO',
     });
@@ -194,12 +195,17 @@ test('24-second story renders four continuous, captioned scenes within the frame
       (await stat(path.join(workDirectory, file))).size
     )))).reduce((total, size) => total + size, 0);
 
-    assert.equal(visuals.scenes.length, 4);
+    assert.equal(visuals.scenes.length, 1);
+    assert.equal(visuals.generatedSceneCode.length, 4);
     assert.equal(visuals.scenes.every(({ overlaysBaked }) => overlaysBaked), true);
     assert.ok(visuals.scenes.every(({ frameRate }) => frameRate === CINEMATIC_FRAME_RATE));
-    assert.deepEqual(visuals.scenes.map(({ frameCount }) => frameCount), [48, 48, 48, 48]);
+    assert.deepEqual(visuals.scenes.map(({ frameCount }) => frameCount), [192]);
+    assert.equal(CINEMATIC_FRAME_WIDTH, 540);
+    assert.equal(CINEMATIC_FRAME_HEIGHT, 960);
     assert.equal(files.length, 192);
-    assert.ok(totalBytes < 5_000_000, `Temporary frames used ${totalBytes} bytes`);
+    assert.ok(totalBytes < 2_000_000, `Temporary frames used ${totalBytes} bytes`);
+    assert.ok(files.includes('vector-story-000000.jpg'));
+    assert.ok(files.includes('vector-story-000191.jpg'));
     assert.ok(elapsedMs < 15_000, `Synthetic scene render took ${elapsedMs.toFixed(0)}ms`);
     assert.deepEqual(
       visuals.captions.cues.flatMap(({ words }) => words.map(({ text }) => text)),
@@ -224,10 +230,10 @@ test('short fallback scene sequences retain the FFmpeg frame-pattern convention'
 
     assert.equal(result.mediaType, 'frames');
     assert.equal(result.frameRate, 8);
-    assert.match(result.mediaPath, /vector-story-0-%06d\.jpg$/);
+    assert.match(result.mediaPath, /vector-story-%06d\.jpg$/);
     assert.deepEqual(frames.sort(), [
-      'vector-story-0-000000.jpg',
-      'vector-story-0-000001.jpg',
+      'vector-story-000000.jpg',
+      'vector-story-000001.jpg',
     ]);
   } finally {
     await rm(workDirectory, { recursive: true, force: true });

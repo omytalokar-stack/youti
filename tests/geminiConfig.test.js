@@ -29,9 +29,7 @@ test('Gemini text models use the primary cascade and support an environment over
     delete process.env.GEMINI_TEXT_MODELS;
     assert.deepEqual(getGeminiTextModels(), [
       'gemini-3.8-flash',
-      'gemini-3.8-flash-lite',
       'gemini-3.5-flash',
-      'gemini-2.5-flash',
     ]);
 
     process.env.GEMINI_TEXT_MODELS = 'custom-fast, custom-safe,custom-fast';
@@ -42,26 +40,23 @@ test('Gemini text models use the primary cascade and support an environment over
   }
 });
 
-test('Gemini fallback tries every configured key/model pair for retryable provider failures', async () => {
-  const attempts = [];
-  const retryableStatuses = [404, 429, 500, 503, 504];
-
-  await assert.rejects(
-    runGeminiWithFallback({
-      models: ['fast', 'lite', 'stable', 'legacy'],
-      apiKeys: ['key-one', 'key-two'],
-      invoke: async ({ apiKey, model }) => {
-        attempts.push(`${apiKey}:${model}`);
-        throw Object.assign(new Error('provider unavailable'), {
-          status: retryableStatuses[(attempts.length - 1) % retryableStatuses.length],
-        });
-      },
-    }),
-    /provider unavailable/,
-  );
-
-  assert.equal(attempts.length, 8);
-  assert.equal(new Set(attempts).size, 8);
+test('Gemini retries transient 503/504 failures once before returning the provider error', async () => {
+  for (const status of [503, 504]) {
+    const attempts = [];
+    await assert.rejects(
+      runGeminiWithFallback({
+        models: ['gemini-fast', 'gemini-safe'],
+        apiKeys: ['key-one', 'key-two'],
+        invoke: async ({ apiKey, model }) => {
+          attempts.push(`${apiKey}:${model}`);
+          throw Object.assign(new Error('provider unavailable'), { status });
+        },
+      }),
+      /provider unavailable/,
+    );
+    assert.equal(attempts.length, 2);
+    assert.equal(new Set(attempts).size, 2);
+  }
 });
 
 test('Gemini fallback cycles models and keys without passing an undefined model', async () => {

@@ -124,19 +124,22 @@ test('vector frame sequences keep the 8fps keyframe rate during scene encoding',
     '-start_number',
     '0',
   ]);
-  assert.match(filter, new RegExp(`^\\[0:v\\]fps=${CINEMATIC_FRAME_RATE},crop=720:1280:`));
+  assert.match(
+    filter,
+    new RegExp(`^\\[0:v\\]scale=720:1280:flags=fast_bilinear,fps=${CINEMATIC_FRAME_RATE},crop=720:1280:`),
+  );
   assert.match(filter, /format=yuv420p\[vout\]/);
 });
 
 test('vector scenes and mixed audio are encoded together in one bounded FFmpeg pass', () => {
-  const scenes = Array.from({ length: 4 }, (_, index) => ({
-    mediaPath: `vector-scene-${index}-%06d.jpg`,
+  const scenes = [{
+    mediaPath: 'vector-story-%06d.jpg',
     mediaType: 'frames',
     frameRate: CINEMATIC_FRAME_RATE,
     overlaysBaked: true,
-    start: index * 6,
-    end: (index + 1) * 6,
-  }));
+    start: 0,
+    end: 24,
+  }];
   const command = buildVectorRenderCommand({
     scenes,
     voiceoverPath: 'voiceover.mp3',
@@ -148,9 +151,10 @@ test('vector scenes and mixed audio are encoded together in one bounded FFmpeg p
   const filterIndex = argumentsList.indexOf('-filter_complex');
   const filter = argumentsList[filterIndex + 1];
 
-  assert.equal(argumentsList.filter((argument) => argument === '-i').length, 6);
-  assert.equal(argumentsList.filter((argument) => argument === '-framerate').length, 4);
-  assert.match(filter, /concat=n=4:v=1:a=0\[vout\]/);
+  assert.equal(argumentsList.filter((argument) => argument === '-i').length, 3);
+  assert.equal(argumentsList.filter((argument) => argument === '-framerate').length, 1);
+  assert.match(filter, /\[0:v\]trim=duration=24\.000,setpts=PTS-STARTPTS,setsar=1,format=yuv420p\[vout\]/);
+  assert.doesNotMatch(filter, /concat=/);
   assert.match(filter, /volume=0\.12\[bgm\]/);
   assert.match(filter, /\[voice\]\[bgm\]amix=inputs=2:duration=first/);
   assert.deepEqual(argumentsList.slice(argumentsList.indexOf('-map'), argumentsList.indexOf('-map') + 4), [
@@ -192,7 +196,7 @@ test('combined vector encoding retains hook SFX and rejects non-vector scene inp
     backgroundMusic: 'ambient.mp3',
     voiceoverTempo: 1,
     durationSeconds: 6,
-  }), /baked frame scenes/);
+  }), /contiguous baked frame sequence/);
 });
 
 test('stock video scenes normalize before the moving crop and preserve the first-scene hook card', () => {

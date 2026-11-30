@@ -8,10 +8,12 @@ import { groupSubtitleBeats } from './subtitleTiming.js';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
+const OUTPUT_WIDTH = 540;
+const OUTPUT_HEIGHT = 960;
 const FPS = 8;
-const MAX_TEMP_FRAME_BYTES = 5_000_000;
+const MAX_TEMP_FRAME_BYTES = 2_000_000;
 const MAX_STORY_FRAMES = 192;
-const FRAME_QUALITY = 24;
+const FRAME_QUALITY = 16;
 const SCENE_TRANSITION_SECONDS = 0.5;
 const SCENE_EXECUTION_TIMEOUT_MS = 50;
 const MAX_SCENE_CODE_LENGTH = 6000;
@@ -20,8 +22,8 @@ const noiseBySeed = new Map();
 const sceneExecutors = new WeakMap();
 const sceneScripts = new WeakMap();
 
-export const CINEMATIC_FRAME_WIDTH = WIDTH;
-export const CINEMATIC_FRAME_HEIGHT = HEIGHT;
+export const CINEMATIC_FRAME_WIDTH = OUTPUT_WIDTH;
+export const CINEMATIC_FRAME_HEIGHT = OUTPUT_HEIGHT;
 export const CINEMATIC_FRAME_RATE = FPS;
 export const CINEMATIC_MAX_FRAME_BYTES = MAX_TEMP_FRAME_BYTES;
 
@@ -1176,11 +1178,17 @@ function drawCaption(context, cue, storyTime) {
   context.restore();
 }
 
+function createFrameCanvas() {
+  const canvas = createCanvas(OUTPUT_WIDTH, OUTPUT_HEIGHT);
+  const context = canvas.getContext('2d');
+  context.scale(OUTPUT_WIDTH / WIDTH, OUTPUT_HEIGHT / HEIGHT);
+  return { canvas, context };
+}
+
 function renderSceneCanvas(scene, localTime, duration, options = {}) {
   const sceneIndex = Math.max(0, Math.floor(safeNumber(options.sceneIndex)));
   const sceneSeed = String(options.sceneSeed || 'dimag-cinematic');
-  const canvas = createCanvas(WIDTH, HEIGHT);
-  const context = canvas.getContext('2d');
+  const { canvas, context } = createFrameCanvas();
   const colors = scene.backdrop?.colors?.every(isHexColor)
     ? scene.backdrop.colors
     : createFallbackPalette(sceneIndex, '', scene.narration || scene.narrationSlice, sceneSeed);
@@ -1220,7 +1228,7 @@ function renderSceneCanvas(scene, localTime, duration, options = {}) {
     );
     context.save();
     context.globalAlpha = 1 - transitionProgress;
-    context.drawImage(previousCanvas, 0, 0);
+    context.drawImage(previousCanvas, 0, 0, WIDTH, HEIGHT);
     context.restore();
   }
 
@@ -1342,14 +1350,13 @@ async function createVectorStoryFrames({
   }
   await fs.mkdir(tempDir, { recursive: true });
 
-  const renderedScenes = [];
   let totalBytes = 0;
+  const mediaPath = path.join(tempDir, 'vector-story-%06d.jpg');
   for (let sceneIndex = 0; sceneIndex < segments.length; sceneIndex += 1) {
     const scene = segments[sceneIndex];
     const boundary = boundaries[sceneIndex];
     const frameCount = boundary.endFrame - boundary.startFrame;
     if (frameCount <= 0) throw new Error(`Cinematic scene ${sceneIndex + 1} has no frames`);
-    const mediaPath = path.join(tempDir, `vector-story-${sceneIndex}-%06d.jpg`);
 
     for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
       const globalFrame = boundary.startFrame + frameIndex;
@@ -1391,35 +1398,33 @@ async function createVectorStoryFrames({
           sceneIndex,
           localTime,
           scene.end - scene.start,
-          16,
+          12,
           overlays,
         );
       }
       if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
         throw new Error(`Cinematic story frames exceed the ${MAX_TEMP_FRAME_BYTES}-byte temporary-frame budget`);
       }
-      const framePath = path.join(
-        tempDir,
-        `vector-story-${sceneIndex}-${String(frameIndex).padStart(6, '0')}.jpg`,
-      );
+      const framePath = path.join(tempDir, `vector-story-${String(globalFrame).padStart(6, '0')}.jpg`);
       await fs.writeFile(framePath, frame);
       totalBytes += frame.length;
     }
-
-    renderedScenes.push({
-      ...scene,
-      mediaPath,
-      mediaType: 'frames',
-      frameRate: FPS,
-      frameCount,
-      frameBytes: totalBytes,
-      cameraMotion: false,
-      overlaysBaked: true,
-    });
   }
 
+  const renderedScenes = [{
+    start: 0,
+    end: durationSeconds,
+    narration: segments.map(({ narration }) => narration).join(' '),
+    mediaPath,
+    mediaType: 'frames',
+    frameRate: FPS,
+    frameCount: totalFrames,
+    frameBytes: totalBytes,
+    cameraMotion: false,
+    overlaysBaked: true,
+  }];
   console.info('[visuals] Cinematic story frames rendered', {
-    sceneCount: renderedScenes.length,
+    sceneCount: segments.length,
     frameCount: totalFrames,
     frameBytes: totalBytes,
     durationSeconds,
@@ -1536,15 +1541,14 @@ export async function createCaptionOverlayFrames({
 
   for (let frameIndex = 0; frameIndex < totalFrames; frameIndex += 1) {
     const storyTime = frameIndex / FPS;
-    const canvas = createCanvas(WIDTH, HEIGHT);
-    const context = canvas.getContext('2d');
+    const { canvas, context } = createFrameCanvas();
     context.drawImage(image, 0, 0, WIDTH, HEIGHT);
     if (hookText && storyTime < 2) drawHookBanner(context, normalizeHookText(hookText));
     const caption = captions.find((cue) => storyTime >= cue.start && storyTime < cue.end);
     if (caption) drawCaption(context, caption, storyTime);
     let frame = canvas.toBuffer('image/jpeg', FRAME_QUALITY);
     if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
-      frame = canvas.toBuffer('image/jpeg', 12);
+      frame = canvas.toBuffer('image/jpeg', 10);
     }
     if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
       throw new Error(`Caption overlay frames exceed the ${MAX_TEMP_FRAME_BYTES}-byte temporary-frame budget`);

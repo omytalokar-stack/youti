@@ -6,9 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import ffmpeg from 'fluent-ffmpeg';
 import {
-  CINEMATIC_FRAME_HEIGHT,
   CINEMATIC_FRAME_RATE,
-  CINEMATIC_FRAME_WIDTH,
   createAssSubtitleContent,
   createCinematicVisuals,
   createFallbackPlan,
@@ -26,7 +24,7 @@ const MIN_DURATION_SECONDS = 18;
 const MAX_DURATION_SECONDS = 24;
 const FFMPEG_TIMEOUT_MS = 180 * 1000;
 const VIDEO_ENCODE_TIMEOUT_MS = 15 * 1000;
-const TOTAL_ENCODE_TIMEOUT_MS = 14_500;
+const TOTAL_ENCODE_TIMEOUT_MS = 45_000;
 const VIDEO_WIDTH = 720;
 const VIDEO_HEIGHT = 1280;
 const VIDEO_FPS = CINEMATIC_FRAME_RATE;
@@ -212,9 +210,9 @@ export function buildSceneVideoFilter(scene, index, sceneDuration, subtitlePath,
   const panX = `(in_w-out_w)*(0.5+0.45*sin(t*0.35+${phase}))`;
   const panY = `(in_h-out_h)*(0.5+0.45*cos(t*0.28+${phase}))`;
   const videoSourceFilters = scene.mediaType === 'video'
-    ? `scale=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT}:force_original_aspect_ratio=increase,crop=${CINEMATIC_FRAME_WIDTH}:${CINEMATIC_FRAME_HEIGHT},fps=${VIDEO_FPS},`
+    ? `scale=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT},fps=${VIDEO_FPS},`
     : scene.mediaType === 'frames'
-      ? `fps=${VIDEO_FPS},`
+      ? `scale=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:flags=fast_bilinear,fps=${VIDEO_FPS},`
       : '';
   const sceneCrop = scene.cameraMotion === true
     ? `crop=${VIDEO_WIDTH}:${VIDEO_HEIGHT}:'${panX}':'${panY}'`
@@ -439,7 +437,7 @@ export function buildVectorRenderCommand({
 }) {
   if (
     !Array.isArray(scenes) ||
-    scenes.length === 0 ||
+    scenes.length !== 1 ||
     !scenes.every((scene) => (
       scene?.mediaType === 'frames' &&
       scene.overlaysBaked === true &&
@@ -449,7 +447,7 @@ export function buildVectorRenderCommand({
       scene.end > scene.start
     ))
   ) {
-    throw new Error('Combined vector encoding requires baked frame scenes with valid time ranges.');
+    throw new Error('Combined vector encoding requires one contiguous baked frame sequence with a valid time range.');
   }
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     throw new Error('Combined vector encoding requires a positive finite duration.');
@@ -457,28 +455,25 @@ export function buildVectorRenderCommand({
   if (!Number.isFinite(voiceoverTempo) || voiceoverTempo <= 0) {
     throw new Error('Voiceover tempo must be a positive finite number.');
   }
+  if (scenes[0].start !== 0 || scenes[0].end !== durationSeconds) {
+    throw new Error('The contiguous vector frame sequence must span the full video duration.');
+  }
 
   const command = ffmpeg();
-  for (const scene of scenes) {
-    command.input(scene.mediaPath).inputOptions([
-      '-framerate',
-      String(scene.frameRate ?? VIDEO_FPS),
-      '-start_number',
-      '0',
-    ]);
-  }
-  const voiceIndex = scenes.length;
-  const musicIndex = voiceIndex + 1;
-  const soundEffectIndex = musicIndex + 1;
+  const [scene] = scenes;
+  command.input(scene.mediaPath).inputOptions([
+    '-framerate',
+    String(scene.frameRate ?? VIDEO_FPS),
+    '-start_number',
+    '0',
+  ]);
+  const voiceIndex = 1;
+  const musicIndex = 2;
+  const soundEffectIndex = 3;
   command.input(voiceoverPath);
   command.input(backgroundMusic).inputOptions(['-stream_loop', '-1']);
   if (soundEffect) command.input(soundEffect);
 
-  const videoLabels = scenes.map((scene, index) => {
-    const sceneDuration = (scene.end - scene.start).toFixed(3);
-    return `[${index}:v]trim=duration=${sceneDuration},fps=${VIDEO_FPS},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[scene${index}]`;
-  });
-  const concatInputs = scenes.map((_, index) => `[scene${index}]`).join('');
   const audioTempoFilter = Math.abs(voiceoverTempo - 1) > 0.001
     ? `,atempo=${voiceoverTempo.toFixed(6)}`
     : '';
@@ -497,8 +492,7 @@ export function buildVectorRenderCommand({
     );
   }
   command.complexFilter([
-    ...videoLabels,
-    `${concatInputs}concat=n=${scenes.length}:v=1:a=0[vout]`,
+    `[0:v]trim=duration=${durationSeconds.toFixed(3)},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[vout]`,
     ...audioFilters,
   ]);
   command.outputOptions([
@@ -653,12 +647,12 @@ export async function renderShort({
     }
     const renderStartedAt = Date.now();
     const encodeDeadline = renderStartedAt + TOTAL_ENCODE_TIMEOUT_MS;
-    const getRemainingEncodeTime = () => {
+    const getRemainingEncodeTime = (maximum = VIDEO_ENCODE_TIMEOUT_MS) => {
       const remaining = encodeDeadline - Date.now();
       if (remaining <= 0) {
         throw new Error(`FFmpeg encode pipeline exceeded ${TOTAL_ENCODE_TIMEOUT_MS / 1000} seconds.`);
       }
-      return Math.min(VIDEO_ENCODE_TIMEOUT_MS, remaining);
+      return Math.min(maximum, remaining);
     };
     const vectorScenes = visuals.scenes.length > 0 && visuals.scenes.every((scene) => (
       scene.mediaType === 'frames' && scene.overlaysBaked
@@ -677,7 +671,7 @@ export async function renderShort({
         command,
         outputPath,
         'combined vector video and audio encode',
-        getRemainingEncodeTime(),
+        getRemainingEncodeTime(TOTAL_ENCODE_TIMEOUT_MS),
       );
     } else {
       const sceneClipPaths = [];
