@@ -175,7 +175,7 @@ export async function runGeminiWithFallback({
   if (typeof invoke !== 'function') {
     throw new Error('A Gemini request function is required.');
   }
-  const retryLimit = maxRetries ?? Math.min(1, (apiKeys.length * models.length) - 1);
+  const retryLimit = maxRetries ?? (apiKeys.length * models.length) - 1;
   if (!Number.isInteger(retryLimit) || retryLimit < 0 || retryLimit >= apiKeys.length * models.length) {
     throw new Error('Gemini fallback retries must be within the configured key/model pair count.');
   }
@@ -202,11 +202,12 @@ export async function runGeminiWithFallback({
       }
 
       const preferredAxis = shouldRotateKeyFirst(error) ? 'key' : 'model';
+      const nextAttempt = findNextAttempt(current, attempted, apiKeys, models, preferredAxis);
+      if (!nextAttempt) throw error;
       console.warn(
-        `[gemini] Key ${current.keyIndex + 1}, model ${model} failed${getErrorStatus(error) ? ` (${getErrorStatus(error)})` : ''}; trying a bounded fallback.`,
+        `[gemini] Key ${current.keyIndex + 1}, model ${model} failed${getErrorStatus(error) ? ` (${getErrorStatus(error)})` : ''}; trying key ${nextAttempt.keyIndex + 1}, model ${models[nextAttempt.modelIndex]}.`,
       );
-      current = findNextAttempt(current, attempted, apiKeys, models, preferredAxis);
-      if (!current) throw error;
+      current = nextAttempt;
     }
   }
 

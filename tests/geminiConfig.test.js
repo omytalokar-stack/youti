@@ -41,13 +41,15 @@ test('Gemini text models use the primary cascade and support an environment over
   }
 });
 
-test('Gemini retries transient 503/504 failures once before returning the provider error', async () => {
+test('Gemini retries transient 503/504 failures across every configured model and key', async () => {
   for (const status of [503, 504]) {
     const attempts = [];
+    const models = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
+    const apiKeys = ['key-one', 'key-two'];
     await assert.rejects(
       runGeminiWithFallback({
-        models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'],
-        apiKeys: ['key-one', 'key-two'],
+        models,
+        apiKeys,
         invoke: async ({ apiKey, model }) => {
           attempts.push({ apiKey, model });
           throw Object.assign(new Error('provider unavailable'), { status });
@@ -55,10 +57,10 @@ test('Gemini retries transient 503/504 failures once before returning the provid
       }),
       /provider unavailable/,
     );
-    assert.equal(attempts.length, 2);
-    assert.equal(attempts[0].model, 'gemini-3.8-flash');
-    assert.equal(attempts[1].model, 'gemini-3.5-flash');
-    assert.equal(attempts[1].apiKey, attempts[0].apiKey);
+    assert.equal(attempts.length, models.length * apiKeys.length);
+    assert.deepEqual(new Set(attempts.map(({ model }) => model)), new Set(models));
+    assert.deepEqual(new Set(attempts.map(({ apiKey }) => apiKey)), new Set(apiKeys));
+    assert.equal(new Set(attempts.map(({ apiKey, model }) => `${apiKey}:${model}`)).size, attempts.length);
   }
 });
 
