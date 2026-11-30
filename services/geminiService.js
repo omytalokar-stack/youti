@@ -211,7 +211,7 @@ async function generateContent(contents, config, models) {
         const client = new GoogleGenAI({
           apiKey,
           httpOptions: {
-            timeout: 10000,
+            timeout: 25000,
             retryOptions: { attempts: 1 },
           },
         });

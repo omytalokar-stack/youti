@@ -856,10 +856,20 @@ function drawIllustratedPerson(context, x, groundY, scale, color, facing = 1, ge
   context.moveTo(48, -158);
   context.quadraticCurveTo(88, -108, 72 + gesture, -142);
   context.stroke();
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(-68 + gesture, -74, 15, 0, Math.PI * 2);
+  context.arc(72 + gesture, -142, 15, 0, Math.PI * 2);
+  context.fill();
   context.fillStyle = '#F7E5CB';
   context.beginPath();
   context.arc(-14, -254, 5, 0, Math.PI * 2);
   context.arc(14, -254, 5, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = '#101820';
+  context.beginPath();
+  context.arc(-12, -254, 2, 0, Math.PI * 2);
+  context.arc(16, -254, 2, 0, Math.PI * 2);
   context.fill();
   context.strokeStyle = '#F7E5CB';
   context.lineWidth = 4;
@@ -955,20 +965,70 @@ function drawBalanceScales(context, color, time) {
   drawIllustratedPerson(context, 175, 815, 0.66, '#26394D', 1, Math.sin(time * 1.4) * 10);
 }
 
-function drawAscendingSteps(context, color, time) {
+function drawAscendingSteps(context, color, time, chessTheme = false) {
   context.save();
-  context.fillStyle = 'rgba(17, 33, 47, 0.95)';
+  context.fillStyle = 'rgba(17, 33, 47, 0.98)';
   for (let step = 0; step < 5; step += 1) {
     const x = 170 + step * 73;
     const y = 770 - step * 68;
+    context.fillStyle = 'rgba(6, 14, 23, 0.72)';
+    context.beginPath();
+    context.moveTo(x, y + 42);
+    context.lineTo(x + 92, y + 42);
+    context.lineTo(x + 92, y + 74);
+    context.lineTo(x, y + 74);
+    context.closePath();
+    context.fill();
+    context.fillStyle = 'rgba(17, 33, 47, 0.98)';
     context.beginPath();
     context.roundRect(x, y, 92, 48, 8);
     context.fill();
     context.fillStyle = color;
     context.globalAlpha = 0.22 + step * 0.12;
-    context.fillRect(x + 5, y + 5, 82, 6);
+    context.fillRect(x + 5, y + 5, 82, 8);
     context.globalAlpha = 1;
     context.fillStyle = 'rgba(17, 33, 47, 0.95)';
+  }
+  if (chessTheme) {
+    context.fillStyle = 'rgba(4, 10, 17, 0.92)';
+    context.beginPath();
+    context.moveTo(448, 455);
+    context.lineTo(544, 420);
+    context.lineTo(628, 454);
+    context.lineTo(530, 490);
+    context.closePath();
+    context.fill();
+    context.strokeStyle = color;
+    context.lineWidth = 3;
+    context.beginPath();
+    context.moveTo(448, 455);
+    context.lineTo(544, 420);
+    context.lineTo(628, 454);
+    context.lineTo(530, 490);
+    context.closePath();
+    context.stroke();
+    context.strokeStyle = 'rgba(226, 197, 138, 0.52)';
+    context.lineWidth = 2;
+    for (let tile = 1; tile < 4; tile += 1) {
+      const offset = tile / 4;
+      context.beginPath();
+      context.moveTo(448 + (544 - 448) * offset, 455 + (420 - 455) * offset);
+      context.lineTo(530 + (628 - 530) * offset, 490 + (454 - 490) * offset);
+      context.moveTo(544 + (628 - 544) * offset, 420 + (454 - 420) * offset);
+      context.lineTo(448 + (530 - 448) * offset, 455 + (490 - 455) * offset);
+      context.stroke();
+    }
+    context.fillStyle = '#E8C878';
+    context.beginPath();
+    context.ellipse(555, 414, 15, 10, 0, 0, Math.PI * 2);
+    context.moveTo(540, 420);
+    context.quadraticCurveTo(535, 380, 555, 374);
+    context.quadraticCurveTo(575, 380, 570, 420);
+    context.closePath();
+    context.fill();
+    context.beginPath();
+    context.ellipse(555, 420, 26, 7, 0, 0, Math.PI * 2);
+    context.fill();
   }
   context.restore();
   drawIllustratedPerson(context, 490 + Math.sin(time * 1.8) * 8, 500, 0.62, '#E2C58A', -1, Math.sin(time * 2) * 12);
@@ -1005,31 +1065,73 @@ function drawLockedTrap(context, color, time) {
 }
 
 function drawRevealScene(context, color, time) {
+  const pulse = 0.88 + Math.sin(time * 1.7) * 0.08;
   context.save();
-  context.globalAlpha = 0.16 + Math.sin(time * 1.5) * 0.03;
+  context.globalAlpha = 0.12 * pulse;
   context.beginPath();
-  context.moveTo(470, 560);
-  context.lineTo(220, 360);
-  context.lineTo(220, 790);
+  context.moveTo(500, 315);
+  context.lineTo(245, 795);
+  context.lineTo(610, 795);
   context.closePath();
   context.fillStyle = color;
   context.fill();
   context.globalAlpha = 1;
   context.fillStyle = '#172535';
   context.beginPath();
-  context.roundRect(418, 390, 142, 390, 20);
+  context.roundRect(215, 650, 400, 118, 18);
   context.fill();
   context.strokeStyle = color;
-  context.lineWidth = 8;
+  context.lineWidth = 7;
   context.beginPath();
-  context.roundRect(418, 390, 142, 390, 20);
+  context.roundRect(215, 650, 400, 118, 18);
   context.stroke();
-  context.fillStyle = color;
+  context.fillStyle = 'rgba(226, 197, 138, 0.85)';
   context.beginPath();
-  context.arc(530, 585 + Math.sin(time * 2) * 4, 10, 0, Math.PI * 2);
+  context.ellipse(418, 636, 103, 13, 0, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = color;
+  context.save();
+  context.translate(360, 540 + Math.sin(time * 1.6) * 5);
+  context.rotate(-0.08);
+  context.beginPath();
+  context.arc(-34, 0, 24 * pulse, Math.PI * 0.5, Math.PI * 1.5);
+  context.lineTo(48, -30);
+  context.lineTo(58, 0);
+  context.lineTo(48, 30);
+  context.closePath();
+  context.fill();
+  context.beginPath();
+  context.arc(-34, 0, 12, 0, Math.PI * 2);
+  context.fillStyle = '#142130';
+  context.fill();
+  context.beginPath();
+  context.arc(25, 0, 12, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = '#142130';
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(-58, 0);
+  context.lineTo(62, 0);
+  context.stroke();
+  context.restore();
+  context.strokeStyle = color;
+  context.lineWidth = 13;
+  context.beginPath();
+  context.arc(478, 548, 30 * pulse, 0, Math.PI * 2);
+  context.moveTo(508, 548);
+  context.lineTo(576, 548);
+  context.lineTo(576, 565);
+  context.moveTo(548, 548);
+  context.lineTo(548, 562);
+  context.moveTo(565, 548);
+  context.lineTo(565, 559);
+  context.stroke();
+  context.fillStyle = 'rgba(255, 224, 120, 0.16)';
+  context.beginPath();
+  context.ellipse(430, 548, 198, 185, 0, 0, Math.PI * 2);
   context.fill();
   context.restore();
-  drawIllustratedPerson(context, 285, 815, 0.72, '#33475A', 1, 16 + Math.sin(time * 1.4) * 8);
+  drawIllustratedPerson(context, 225, 815, 0.72, '#33475A', 1, 24 + Math.sin(time * 1.4) * 8);
 }
 
 function drawFallbackArtwork(context, scene, colors, localTime) {
@@ -1042,11 +1144,13 @@ function drawFallbackArtwork(context, scene, colors, localTime) {
     drawNeuralPathways(context, accent, localTime);
   } else if (/(?:balance|scale|fair|decision|faisla|santulan|तुलना|संतुलन)/iu.test(text)) {
     drawBalanceScales(context, accent, localTime);
-  } else if (/(?:step|progress|rise|success|manzil|kadam|aage|उन्नति|कदम|मंजिल)/iu.test(text)) {
+  } else if (/(?:chess|shatranj|pawn)/iu.test(text)) {
+    drawAscendingSteps(context, accent, localTime, true);
+  } else if (/(?:step|stair|seedi|seedhi|progress|rise|success|manzil|kadam|aage|उन्नति|कदम|मंजिल)/iu.test(text)) {
     drawAscendingSteps(context, accent, localTime);
   } else if (/(?:trap|locked|lock|cage|jaal|bandhan|escape|nikal|जाल|फँस|फंस|ताला)/iu.test(text)) {
     drawLockedTrap(context, accent, localTime);
-  } else if (/(?:secret|reveal|truth|raaz|sach|roshni|rahasya|सच|रहस्य|राज़|राज)/iu.test(text)) {
+  } else if (/(?:secret|reveal|truth|key|chaabi|chabi|mask|spotlight|raaz|sach|roshni|rahasya|chhupa|छुपा|सच|रहस्य|राज़|राज)/iu.test(text)) {
     drawRevealScene(context, accent, localTime);
   } else if (/(?:phone|mobile|notification|message|screen|मोबाइल|फोन|सूचना)/iu.test(text)) {
     drawPhoneProp(context, accent, localTime);

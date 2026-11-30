@@ -105,6 +105,8 @@ test('offline fallback illustrates pause, neural, balance, steps, and trap keywo
     'Faisle ka santulan har taraf dikhata hai.',
     'Kadam badhakar manzil tak pahunch jao.',
     'Jaal ka tala tod kar bahar niklo.',
+    'Spotlight mein chhupa key aur mask sach dikhate hain.',
+    'Chess ki seedhiyan manzil tak le jaati hain.',
   ];
   const frames = narrations.map((narration) => renderVectorSceneFrame({
     narration,

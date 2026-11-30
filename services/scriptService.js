@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import VideoLog from '../models/VideoLog.js';
@@ -88,7 +89,13 @@ function makeLoopingScript(script) {
   return `${sentences.slice(0, -1).join(' ')} ${sentences[0]}`.trim();
 }
 
-export async function generateFallbackShort(channelMemory, random = Math.random) {
+function isValidFallbackHook(hook) {
+  if (typeof hook !== 'string' || Array.from(hook.trim()).length > 24) return false;
+  const wordCount = hook.trim().split(/\s+/u).filter(Boolean).length;
+  return wordCount >= 3 && wordCount <= 4;
+}
+
+export async function generateFallbackShort(channelMemory, random) {
   const fallbackScripts = JSON.parse(await readFile(fileURLToPath(FALLBACK_SCRIPTS_URL), 'utf8'));
   if (!Array.isArray(fallbackScripts) || fallbackScripts.length < 20) {
     throw new Error('The fallback script pool must contain at least 20 scripts.');
@@ -100,7 +107,7 @@ export async function generateFallbackShort(channelMemory, random = Math.random)
       fallback?.channelNiche === 'psychology_hindi' &&
       countSpokenWords(script) >= 58 &&
       countSpokenWords(script) <= 67 &&
-      typeof fallback?.hook === 'string' &&
+      isValidFallbackHook(fallback?.hook) &&
       typeof fallback?.title === 'string' &&
       typeof fallback?.description === 'string' &&
       Array.isArray(fallback?.tags),
@@ -110,7 +117,11 @@ export async function generateFallbackShort(channelMemory, random = Math.random)
   }
   const previousIndex = channelMemory.lastFallbackScriptIndex;
   const availableScripts = eligibleScripts.filter(({ index }) => index !== previousIndex);
-  const selected = availableScripts[Math.floor(random() * availableScripts.length)];
+  const randomValue = typeof random === 'function' ? random() : null;
+  const randomIndex = Number.isFinite(randomValue)
+    ? Math.max(0, Math.min(availableScripts.length - 1, Math.floor(randomValue * availableScripts.length)))
+    : randomInt(availableScripts.length);
+  const selected = availableScripts[randomIndex];
   const { fallback, index: selection, script } = selected;
 
   channelMemory.lastFallbackScriptIndex = selection;
