@@ -165,6 +165,7 @@ export async function runGeminiWithFallback({
   invoke,
   apiKeys = getGeminiApiKeys(),
   maxRetries,
+  validateResponse,
 }) {
   if (!Array.isArray(models) || models.length === 0 || models.some((model) => !model)) {
     throw new Error('At least one Gemini model must be configured.');
@@ -190,10 +191,28 @@ export async function runGeminiWithFallback({
     attempted.add(attemptKey(current));
     const model = models[current.modelIndex];
     try {
+      const response = await invoke({
+        apiKey: apiKeys[current.keyIndex],
+        keyIndex: current.keyIndex,
+        model,
+      });
+      let value = response;
+      if (typeof validateResponse === 'function') {
+        try {
+          value = await validateResponse(response);
+        } catch (validationError) {
+          throw Object.assign(
+            new Error(`Gemini response validation failed: ${validationError.message}`, {
+              cause: validationError,
+            }),
+            { status: 503 },
+          );
+        }
+      }
       return {
         model,
         keyIndex: current.keyIndex,
-        value: await invoke({ apiKey: apiKeys[current.keyIndex], keyIndex: current.keyIndex, model }),
+        value,
       };
     } catch (error) {
       lastError = error;

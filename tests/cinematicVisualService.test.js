@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
-import { loadImage } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import {
   CINEMATIC_FRAME_HEIGHT,
   CINEMATIC_FRAME_RATE,
@@ -156,6 +156,38 @@ test('custom Canvas code executes in the restricted VM without exposing host fun
   assert.equal(image.width, 540);
   assert.equal(image.height, 960);
   assert.notDeepEqual(customFrame, fallbackFrame);
+});
+
+test('scene transitions crossfade both scenes over the dark backdrop', async () => {
+  const previousScene = {
+    narration: 'Previous scene',
+    backdrop: { colors: ['#071019', '#142130', '#E5AE69'] },
+    code: "ctx.fillStyle = '#F02020'; ctx.fillRect(0, 250, w, 690);",
+  };
+  const nextScene = {
+    narration: 'Next scene',
+    backdrop: { colors: ['#071019', '#142130', '#79C5EE'] },
+    code: "ctx.fillStyle = '#2040F0'; ctx.fillRect(0, 250, w, 690);",
+  };
+  const frame = renderVectorSceneFrame(nextScene, 1, 0.25, 1, 90, {
+    transitionFrom: {
+      scene: previousScene,
+      sceneIndex: 0,
+      localTime: 0.75,
+      duration: 1,
+    },
+    transitionProgress: 0.5,
+  });
+  const image = await loadImage(frame);
+  const canvas = createCanvas(image.width, image.height);
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  const [red, green, blue] = context.getImageData(270, 480, 1, 1).data;
+
+  assert.ok(red > 40, `Previous scene contribution was lost: ${red}`);
+  assert.ok(blue > 40, `Next scene contribution was lost: ${blue}`);
+  assert.ok(Math.max(red, green, blue) - Math.min(red, green, blue) > 60, 'Transition frame washed out to gray');
+  assert.ok(Math.max(red, green, blue) < 220, 'Transition frame was overexposed');
 });
 
 test('a generated scene error or timeout falls back for that scene only', () => {

@@ -45,6 +45,14 @@ const experimentNoteSchema = new mongoose.Schema(
   { _id: true },
 );
 
+const fallbackScriptHistorySchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, trim: true },
+    script: { type: String, required: true, trim: true },
+  },
+  { _id: false },
+);
+
 const brainMemorySchema = new mongoose.Schema(
   {
     channelId: { type: String, required: true, unique: true, trim: true },
@@ -67,6 +75,7 @@ const brainMemorySchema = new mongoose.Schema(
     experimentNotes: { type: [experimentNoteSchema], default: [] },
     lastAutonomousRun: { type: Date, default: null },
     lastFallbackScriptIndex: { type: Number, default: -1, min: -1 },
+    recentFallbackScripts: { type: [fallbackScriptHistorySchema], default: [] },
   },
   { timestamps: true },
 );

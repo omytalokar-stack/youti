@@ -64,6 +64,26 @@ test('Gemini retries transient 503/504 failures across every configured model an
   }
 });
 
+test('Gemini advances after a successful response fails script-format validation', async () => {
+  const attempts = [];
+  const result = await runGeminiWithFallback({
+    models: ['gemini-fast', 'gemini-lite'],
+    apiKeys: ['key-one', 'key-two'],
+    invoke: async ({ apiKey, model }) => {
+      attempts.push({ apiKey, model });
+      return { valid: model === 'gemini-lite' };
+    },
+    validateResponse: (response) => {
+      if (!response.valid) throw new Error('script format is invalid');
+      return 'validated script';
+    },
+  });
+
+  assert.equal(result.model, 'gemini-lite');
+  assert.equal(result.value, 'validated script');
+  assert.deepEqual(attempts.map(({ model }) => model), ['gemini-fast', 'gemini-lite']);
+});
+
 test('Gemini fallback cycles models and keys without passing an undefined model', async () => {
   const attempts = [];
   await assert.rejects(

@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 import VideoLog from '../models/VideoLog.js';
 
 const FALLBACK_SCRIPTS_URL = new URL('../config/fallbackScripts.json', import.meta.url);
+const FALLBACK_HISTORY_LIMIT = 5;
+
+function normalizeHistoryText(value) {
+  return typeof value === 'string'
+    ? value.normalize('NFKC').toLowerCase().replace(/#?shorts\b/gu, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    : '';
+}
 
 export function countSpokenWords(text) {
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -95,7 +102,7 @@ function isValidFallbackHook(hook) {
   return wordCount >= 3 && wordCount <= 4;
 }
 
-export async function generateFallbackShort(channelMemory, random) {
+export async function generateFallbackShort(channelMemory, random, recentVideos = []) {
   const fallbackScripts = JSON.parse(await readFile(fileURLToPath(FALLBACK_SCRIPTS_URL), 'utf8'));
   if (!Array.isArray(fallbackScripts) || fallbackScripts.length < 20) {
     throw new Error('The fallback script pool must contain at least 20 scripts.');
@@ -112,11 +119,30 @@ export async function generateFallbackShort(channelMemory, random) {
       typeof fallback?.description === 'string' &&
       Array.isArray(fallback?.tags),
     );
-  if (eligibleScripts.length < 2) {
-    throw new Error('At least two valid loopable fallback scripts are required.');
+  if (eligibleScripts.length < FALLBACK_HISTORY_LIMIT * 2 + 2) {
+    throw new Error('At least twelve valid loopable fallback scripts are required for recent-history exclusion.');
   }
+  const recentFallbackScripts = Array.isArray(channelMemory.recentFallbackScripts)
+    ? channelMemory.recentFallbackScripts.slice(-FALLBACK_HISTORY_LIMIT)
+    : [];
+  const recentTitles = new Set([
+    ...recentFallbackScripts.map(({ title }) => normalizeHistoryText(title)),
+    ...(Array.isArray(recentVideos)
+      ? recentVideos.slice(0, FALLBACK_HISTORY_LIMIT).map(({ title }) => normalizeHistoryText(title))
+      : []),
+  ].filter(Boolean));
+  const recentScripts = new Set(recentFallbackScripts
+    .map(({ script }) => normalizeHistoryText(script))
+    .filter(Boolean));
   const previousIndex = channelMemory.lastFallbackScriptIndex;
-  const availableScripts = eligibleScripts.filter(({ index }) => index !== previousIndex);
+  const availableScripts = eligibleScripts.filter(({ fallback, index, script }) =>
+    index !== previousIndex &&
+    !recentTitles.has(normalizeHistoryText(fallback.title)) &&
+    !recentScripts.has(normalizeHistoryText(script)),
+  );
+  if (!availableScripts.length) {
+    throw new Error('No unused fallback script remains outside the recent five-video history.');
+  }
   const randomValue = typeof random === 'function' ? random() : null;
   const randomIndex = Number.isFinite(randomValue)
     ? Math.max(0, Math.min(availableScripts.length - 1, Math.floor(randomValue * availableScripts.length)))
@@ -125,6 +151,10 @@ export async function generateFallbackShort(channelMemory, random) {
   const { fallback, index: selection, script } = selected;
 
   channelMemory.lastFallbackScriptIndex = selection;
+  channelMemory.recentFallbackScripts = [
+    ...recentFallbackScripts,
+    { title: fallback.title, script },
+  ].slice(-FALLBACK_HISTORY_LIMIT);
   await channelMemory.save();
   return {
     hook: fallback.hook,

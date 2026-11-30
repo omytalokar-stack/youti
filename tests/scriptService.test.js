@@ -71,6 +71,35 @@ test('default fallback selection randomizes without repeating the previous fallb
   }
 });
 
+test('fallback selection excludes the last five saved scripts and recent video titles', async () => {
+  const memory = {
+    lastFallbackScriptIndex: -1,
+    recentFallbackScripts: [],
+    async save() {},
+  };
+  const usedFallbacks = [];
+  for (let selection = 0; selection < 5; selection += 1) {
+    usedFallbacks.push(await generateFallbackShort(memory, () => 0));
+  }
+
+  assert.equal(memory.recentFallbackScripts.length, 5);
+  const next = await generateFallbackShort(memory, () => 0);
+  assert.ok(usedFallbacks.every(({ title, script }) => title !== next.title && script !== next.script));
+
+  const publishedTitle = 'Khamoshi Ko Log Kaise Samajhte Hain? #Shorts';
+  const freshMemory = {
+    lastFallbackScriptIndex: -1,
+    recentFallbackScripts: [],
+    async save() {},
+  };
+  const notRecentlyPublished = await generateFallbackShort(
+    freshMemory,
+    () => 0,
+    [{ title: publishedTitle }],
+  );
+  assert.notEqual(notRecentlyPublished.title, publishedTitle);
+});
+
 test('every configured fallback script targets 55 to 70 spoken words', async () => {
   const fallbackScripts = JSON.parse(await readFile(new URL('../config/fallbackScripts.json', import.meta.url), 'utf8'));
 

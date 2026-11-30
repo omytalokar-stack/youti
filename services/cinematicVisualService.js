@@ -15,7 +15,8 @@ const MAX_TEMP_FRAME_BYTES = 2_000_000;
 const MAX_STORY_FRAMES = 192;
 const FRAME_QUALITY = 16;
 const SCENE_TRANSITION_SECONDS = 0.5;
-const SCENE_EXECUTION_TIMEOUT_MS = 50;
+const SCENE_TRANSITION_BACKDROP = '#071019';
+const SCENE_EXECUTION_TIMEOUT_MS = 350;
 const MAX_SCENE_CODE_LENGTH = 6000;
 const SAFE_ZONE = Object.freeze({ x: 0, y: 250, width: WIDTH, height: 690 });
 const noiseBySeed = new Map();
@@ -1292,7 +1293,7 @@ function createFrameCanvas() {
 function renderSceneCanvas(scene, localTime, duration, options = {}) {
   const sceneIndex = Math.max(0, Math.floor(safeNumber(options.sceneIndex)));
   const sceneSeed = String(options.sceneSeed || 'dimag-cinematic');
-  const { canvas, context } = createFrameCanvas();
+  let { canvas, context } = createFrameCanvas();
   const colors = scene.backdrop?.colors?.every(isHexColor)
     ? scene.backdrop.colors
     : createFallbackPalette(sceneIndex, '', scene.narration || scene.narrationSlice, sceneSeed);
@@ -1330,10 +1331,20 @@ function renderSceneCanvas(scene, localTime, duration, options = {}) {
         skipOverlays: true,
       },
     );
-    context.save();
-    context.globalAlpha = 1 - transitionProgress;
-    context.drawImage(previousCanvas, 0, 0, WIDTH, HEIGHT);
-    context.restore();
+    const currentCanvas = canvas;
+    const transitionFrame = createFrameCanvas();
+    transitionFrame.context.fillStyle = SCENE_TRANSITION_BACKDROP;
+    transitionFrame.context.fillRect(0, 0, WIDTH, HEIGHT);
+    transitionFrame.context.save();
+    transitionFrame.context.globalAlpha = 1 - transitionProgress;
+    transitionFrame.context.drawImage(previousCanvas, 0, 0, WIDTH, HEIGHT);
+    transitionFrame.context.restore();
+    transitionFrame.context.save();
+    transitionFrame.context.globalAlpha = transitionProgress;
+    transitionFrame.context.drawImage(currentCanvas, 0, 0, WIDTH, HEIGHT);
+    transitionFrame.context.restore();
+    canvas = transitionFrame.canvas;
+    context = transitionFrame.context;
   }
 
   drawCinematicVignette(context);

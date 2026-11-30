@@ -203,11 +203,11 @@ export function selectContentStrategy(learning, random = Math.random) {
   };
 }
 
-async function generateContent(contents, config, models) {
+async function generateContent(contents, config, models, validateResponse) {
   try {
-    const { model, value: response } = await runGeminiWithFallback({
+    const { model, value } = await runGeminiWithFallback({
       models,
-      invoke: ({ apiKey, model: requestedModel }) => {
+      invoke: async ({ apiKey, model: requestedModel }) => {
         const client = new GoogleGenAI({
           apiKey,
           httpOptions: {
@@ -222,8 +222,16 @@ async function generateContent(contents, config, models) {
           ...(requestConfig === undefined ? {} : { config: requestConfig }),
         }));
       },
+      ...(typeof validateResponse === 'function' ? {
+        validateResponse: (response) => ({
+          response,
+          validatedResponse: validateResponse(response),
+        }),
+      } : {}),
     });
-    return { model, response };
+    return typeof validateResponse === 'function'
+      ? { model, response: value.response, validatedResponse: value.validatedResponse }
+      : { model, response: value };
   } catch (error) {
     const status = getGeminiErrorStatus(error);
     if (![400, 404, 429, 503, 504].includes(status)) throw error;
@@ -471,58 +479,8 @@ export async function diagnoseChannelPerformance(recentVideoMetrics) {
   return Object.fromEntries(requiredFields.map((field) => [field, diagnosis[field].trim()]));
 }
 
-async function generateAutomatedShortFromGemini(channelMemory, channelContext, recentVideos, learning) {
-  const mistakes = channelMemory.selfCorrectionMode
-    ? (channelMemory.mistakeLogs ?? []).slice(-5)
-    : [];
-  const tactics = channelMemory.provenTactics ?? [];
-  const topicDirection = selectTopicDirection();
-  const contentStrategy = selectContentStrategy(learning);
-  const recentTopics = formatRecentVideoTopics(recentVideos);
-  const systemInstruction = [
-    'You are Dimag AI, a YouTube Shorts writing assistant.',
-    'Create an original short-form video concept and return only valid JSON with exactly these fields:',
-    '{"hook":"string","script":"string","title":"string","description":"string","tags":["string"],"subtitleBeats":[{"start":0,"end":2,"text":"spoken phrase","highlightedWord":"word"}]}.',
-    'Follow the supplied response schema exactly; do not add fields or wrap the JSON in markdown.',
-    'CHANNEL SEO IDENTITY (stay inside this audience cluster): Dark Psychology, Human Behavior, Chanakya Niti, and Success Mindset, explained in natural Hindi/Hinglish. Do not jump to unrelated space, animal, general science, or random history niches. Choose one specific, reliable angle within the identity and do not invent facts.',
-    `TOPIC DIRECTION: Use "${topicDirection.category}" and explore "${topicDirection.subNiche}" only when it fits the channel identity.`,
-    'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 56 to 64 words (target 19 to 23 seconds at normal TTS speed). Count only spoken words in script.',
-    'Structure the script into 3 clear spoken segments: Part 1 is a sharp pattern-interrupt hook in the first 0-2 seconds (~5 spoken words); Part 2 is the core mystery or scientific explanation; Part 3 is a surprising payoff that transitions naturally into the exact opening sentence repeated verbatim as the final sentence. Keep the separate hook field a complete, punchy 3-4 word phrase, never a clipped fragment. Keep the existing warm, curious, emotionally engaging storytelling tone.',
-    'Write only natural spoken Hindi or Hinglish in script and subtitleBeats. Never include segment labels, quotation marks, stage directions, bracketed text, or instructions in spoken text.',
-    'Split the exact spoken script into sequential subtitleBeats. Timestamps are seconds from the start, each beat is 1-4 seconds, text must match the spoken script exactly, and the final beat must end between 18 and 24 seconds. Highlight one important word per beat.',
-    'SEO METADATA: Title must be under 55 characters including #Shorts, have a curiosity gap, include 1-2 relevant high-search Hindi/Hinglish keywords, and avoid spammy symbols. Description must have exactly five non-empty lines: first two lines contain searchable topic/niche keywords; next two lines are a concise story summary; final line is exactly "#Shorts #PsychologyFacts #HindiFacts #Mindset #ChanakyaNiti". Generate 12-15 distinct high-intent long-tail and broad Hindi/Hinglish search tags; avoid duplicates and keep all tags under 500 characters total.',
-    `CHANNEL CONTEXT:\nChannel title: ${channelContext.title || 'Not provided'}\nChannel description: ${(channelContext.description || 'Not provided').slice(0, 2000)}\nCreate content relevant to this channel. Do not invent facts about the channel.`,
-    `RECENTLY PUBLISHED VIDEO HISTORY:\n${recentTopics}\nYou must NEVER repeat or closely mimic any of these recently published topics. Generate an entirely fresh, unique mind-blowing fact.`,
-    'Do not invent performance data or claim that a concept is guaranteed to succeed.',
-    learning
-      ? `CHANNEL PERFORMANCE DIAGNOSIS (use as a testable direction, not a guarantee):\n${JSON.stringify(learning)}`
-      : 'No channel performance diagnosis is available; do not invent one.',
-    contentStrategy.type === 'winner'
-      ? `WINNER-LED VIDEO (70% training path): Build on this proven topic without copying its script: "${contentStrategy.topic}". Use these proven hook patterns as inspiration, not verbatim text: ${contentStrategy.hookPattern || 'none recorded'}. Prioritize these proven search keywords: ${contentStrategy.keywords.join(', ') || 'none recorded'}.`
-      : `EXPLORATION VIDEO (30% training path): Test a fresh hook and a new sub-angle inside the locked channel SEO identity. Do not reuse these winning topics: ${contentStrategy.winningTopics.join('; ') || 'none recorded'}.`,
-    'PROVEN TACTICS (use as guidance):',
-    tactics.length
-      ? tactics.map(({ title, impact, description }) => `- ${title} (${impact}): ${description}`).join('\n')
-      : '- No proven tactics have been recorded.',
-    'NEGATIVE CONSTRAINTS:',
-    mistakes.length
-      ? mistakes.map(({ issue, ruleUpdated, retentionDropAt }) =>
-          `- DO NOT REPEAT: ${issue}. Rule: ${ruleUpdated}${retentionDropAt ? ` (retention drop: ${retentionDropAt})` : ''}`,
-        ).join('\n')
-      : '- No prior mistakes have been recorded.',
-  ].join('\n\n');
-
-  const { response } = await generateContent(
-    'Generate one engaging, original YouTube Short using the channel memory and constraints above.',
-    {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: SCRIPT_RESPONSE_SCHEMA,
-      temperature: 0.9,
-    },
-    SCRIPT_MODELS(),
-  );
-  if (!response.text) {
+function validateAutomatedShortResponse(response) {
+  if (!response?.text) {
     throw new Error('Gemini returned an empty response.');
   }
 
@@ -603,6 +561,61 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
   };
 }
 
+async function generateAutomatedShortFromGemini(channelMemory, channelContext, recentVideos, learning) {
+  const mistakes = channelMemory.selfCorrectionMode
+    ? (channelMemory.mistakeLogs ?? []).slice(-5)
+    : [];
+  const tactics = channelMemory.provenTactics ?? [];
+  const topicDirection = selectTopicDirection();
+  const contentStrategy = selectContentStrategy(learning);
+  const recentTopics = formatRecentVideoTopics(recentVideos);
+  const systemInstruction = [
+    'You are Dimag AI, a YouTube Shorts writing assistant.',
+    'Create an original short-form video concept and return only valid JSON with exactly these fields:',
+    '{"hook":"string","script":"string","title":"string","description":"string","tags":["string"],"subtitleBeats":[{"start":0,"end":2,"text":"spoken phrase","highlightedWord":"word"}]}.',
+    'Follow the supplied response schema exactly; do not add fields or wrap the JSON in markdown.',
+    'CHANNEL SEO IDENTITY (stay inside this audience cluster): Dark Psychology, Human Behavior, Chanakya Niti, and Success Mindset, explained in natural Hindi/Hinglish. Do not jump to unrelated space, animal, general science, or random history niches. Choose one specific, reliable angle within the identity and do not invent facts.',
+    `TOPIC DIRECTION: Use "${topicDirection.category}" and explore "${topicDirection.subNiche}" only when it fits the channel identity.`,
+    'Generate an engaging, fast-paced Hindi/Hinglish script of EXACTLY 56 to 64 words (target 19 to 23 seconds at normal TTS speed). Count only spoken words in script.',
+    'Structure the script into 3 clear spoken segments: Part 1 is a sharp pattern-interrupt hook in the first 0-2 seconds (~5 spoken words); Part 2 is the core mystery or scientific explanation; Part 3 is a surprising payoff that transitions naturally into the exact opening sentence repeated verbatim as the final sentence. Keep the separate hook field a complete, punchy 3-4 word phrase, never a clipped fragment. Keep the existing warm, curious, emotionally engaging storytelling tone.',
+    'Write only natural spoken Hindi or Hinglish in script and subtitleBeats. Never include segment labels, quotation marks, stage directions, bracketed text, or instructions in spoken text.',
+    'Split the exact spoken script into sequential subtitleBeats. Timestamps are seconds from the start, each beat is 1-4 seconds, text must match the spoken script exactly, and the final beat must end between 18 and 24 seconds. Highlight one important word per beat.',
+    'SEO METADATA: Title must be under 55 characters including #Shorts, have a curiosity gap, include 1-2 relevant high-search Hindi/Hinglish keywords, and avoid spammy symbols. Description must have exactly five non-empty lines: first two lines contain searchable topic/niche keywords; next two lines are a concise story summary; final line is exactly "#Shorts #PsychologyFacts #HindiFacts #Mindset #ChanakyaNiti". Generate 12-15 distinct high-intent long-tail and broad Hindi/Hinglish search tags; avoid duplicates and keep all tags under 500 characters total.',
+    `CHANNEL CONTEXT:\nChannel title: ${channelContext.title || 'Not provided'}\nChannel description: ${(channelContext.description || 'Not provided').slice(0, 2000)}\nCreate content relevant to this channel. Do not invent facts about the channel.`,
+    `RECENTLY PUBLISHED VIDEO HISTORY:\n${recentTopics}\nYou must NEVER repeat or closely mimic any of these recently published topics. Generate an entirely fresh, unique mind-blowing fact.`,
+    'Do not invent performance data or claim that a concept is guaranteed to succeed.',
+    learning
+      ? `CHANNEL PERFORMANCE DIAGNOSIS (use as a testable direction, not a guarantee):\n${JSON.stringify(learning)}`
+      : 'No channel performance diagnosis is available; do not invent one.',
+    contentStrategy.type === 'winner'
+      ? `WINNER-LED VIDEO (70% training path): Build on this proven topic without copying its script: "${contentStrategy.topic}". Use these proven hook patterns as inspiration, not verbatim text: ${contentStrategy.hookPattern || 'none recorded'}. Prioritize these proven search keywords: ${contentStrategy.keywords.join(', ') || 'none recorded'}.`
+      : `EXPLORATION VIDEO (30% training path): Test a fresh hook and a new sub-angle inside the locked channel SEO identity. Do not reuse these winning topics: ${contentStrategy.winningTopics.join('; ') || 'none recorded'}.`,
+    'PROVEN TACTICS (use as guidance):',
+    tactics.length
+      ? tactics.map(({ title, impact, description }) => `- ${title} (${impact}): ${description}`).join('\n')
+      : '- No proven tactics have been recorded.',
+    'NEGATIVE CONSTRAINTS:',
+    mistakes.length
+      ? mistakes.map(({ issue, ruleUpdated, retentionDropAt }) =>
+          `- DO NOT REPEAT: ${issue}. Rule: ${ruleUpdated}${retentionDropAt ? ` (retention drop: ${retentionDropAt})` : ''}`,
+        ).join('\n')
+      : '- No prior mistakes have been recorded.',
+  ].join('\n\n');
+
+  const { validatedResponse } = await generateContent(
+    'Generate one engaging, original YouTube Short using the channel memory and constraints above.',
+    {
+      systemInstruction,
+      responseMimeType: 'application/json',
+      responseSchema: SCRIPT_RESPONSE_SCHEMA,
+      temperature: 0.9,
+    },
+    SCRIPT_MODELS(),
+    validateAutomatedShortResponse,
+  );
+  return validatedResponse;
+}
+
 export async function generateAutomatedShort(channelMemory, channelContext = {}, recentVideos = [], learning = null) {
   try {
     return await generateAutomatedShortFromGemini(
@@ -613,7 +626,11 @@ export async function generateAutomatedShort(channelMemory, channelContext = {},
     );
   } catch (error) {
     console.warn(`[script] Gemini generation failed; using an unused fallback script: ${error.message}`);
-    return normalizeSeoMetadata(await generateFallbackShort(channelMemory));
+    return normalizeSeoMetadata(await generateFallbackShort(
+      channelMemory,
+      undefined,
+      Array.isArray(recentVideos) ? recentVideos : [],
+    ));
   }
 }
 
