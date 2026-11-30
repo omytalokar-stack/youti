@@ -46,6 +46,25 @@ export function prepareYouTubeSnippet({ title, description, tags }) {
   };
 }
 
+export function normalizeYouTubeUploadError(error) {
+  const providerErrors = [
+    error?.response?.data?.error?.errors,
+    error?.cause?.errors,
+  ].filter(Array.isArray).flat();
+  const uploadLimitReached = providerErrors.some((providerError) => providerError?.reason === 'uploadLimitExceeded')
+    || /exceeded the number of videos they may upload/i.test(error?.message ?? '');
+  if (!uploadLimitReached) {
+    return error;
+  }
+
+  const normalizedError = new Error(
+    'YouTube daily upload limit reached for this channel. Try again after 24 hours.',
+    { cause: error },
+  );
+  normalizedError.statusCode = 429;
+  return normalizedError;
+}
+
 export async function uploadVideoToYouTube(
   channelId,
   { filePath, title, description, tags },
@@ -99,24 +118,29 @@ export async function uploadVideoToYouTube(
   const auth = await getAuthorizedYouTubeClient(channelId);
   const youtube = google.youtube({ version: 'v3', auth });
   console.info('[youtube] Uploading video...');
-  const response = await youtube.videos.insert({
-    part: ['snippet', 'status'],
-    requestBody: {
-      snippet: {
-        title: uploadTitle,
-        description: uploadDescription,
-        categoryId,
-        tags: uploadTags,
+  let response;
+  try {
+    response = await youtube.videos.insert({
+      part: ['snippet', 'status'],
+      requestBody: {
+        snippet: {
+          title: uploadTitle,
+          description: uploadDescription,
+          categoryId,
+          tags: uploadTags,
+        },
+        status: {
+          privacyStatus,
+          selfDeclaredMadeForKids: madeForKidsSetting.toLowerCase() === 'true',
+        },
       },
-      status: {
-        privacyStatus,
-        selfDeclaredMadeForKids: madeForKidsSetting.toLowerCase() === 'true',
+      media: {
+        body: createReadStream(filePath),
       },
-    },
-    media: {
-      body: createReadStream(filePath),
-    },
-  });
+    });
+  } catch (error) {
+    throw normalizeYouTubeUploadError(error);
+  }
 
   const videoId = response.data.id;
   if (!videoId) {

@@ -136,7 +136,20 @@ function escapeFilterPath(filePath) {
 }
 
 function splitHookLines(hook) {
-  return normalizeHookText(hook).toLocaleUpperCase();
+  const words = normalizeHookText(hook).toLocaleUpperCase().split(/\s+/u);
+  const lines = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (current && Array.from(candidate).length > 24) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.join('\n');
 }
 
 function probeDuration(filePath) {

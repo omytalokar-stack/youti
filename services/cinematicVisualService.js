@@ -15,7 +15,7 @@ const FRAME_QUALITY = 24;
 const SCENE_TRANSITION_SECONDS = 0.5;
 const SCENE_EXECUTION_TIMEOUT_MS = 50;
 const MAX_SCENE_CODE_LENGTH = 6000;
-const SAFE_ZONE = Object.freeze({ x: 0, y: 260, width: WIDTH, height: 660 });
+const SAFE_ZONE = Object.freeze({ x: 0, y: 250, width: WIDTH, height: 690 });
 const noiseBySeed = new Map();
 const sceneExecutors = new WeakMap();
 const sceneScripts = new WeakMap();
@@ -24,13 +24,6 @@ export const CINEMATIC_FRAME_WIDTH = WIDTH;
 export const CINEMATIC_FRAME_HEIGHT = HEIGHT;
 export const CINEMATIC_FRAME_RATE = FPS;
 export const CINEMATIC_MAX_FRAME_BYTES = MAX_TEMP_FRAME_BYTES;
-
-const STOP_WORDS = new Set([
-  'aur', 'hai', 'hain', 'ka', 'ke', 'ki', 'ko', 'se', 'mein', 'par', 'yeh',
-  'yah', 'woh', 'vah', 'ek', 'toh', 'jab', 'tab', 'bhi', 'nahi', 'nahin',
-  'the', 'a', 'an', 'and', 'or', 'but', 'is', 'are', 'of', 'to', 'in',
-  'on', 'for', 'with', 'you', 'your', 'it', 'this', 'that',
-]);
 
 const FORBIDDEN_SCENE_CODE = /\b(?:process|require|import|export|module|exports|fs|globalThis|global|eval|Function|constructor|__proto__|prototype|fetch|WebAssembly|Date|Promise|async|await|queueMicrotask|setTimeout|setInterval|Atomics|SharedArrayBuffer|Worker|document|window|XMLHttpRequest|navigator|new|__drawScene|__canvasContext|__canvasWidth|__canvasHeight|__sceneTime|__sceneProgress)\b/u;
 
@@ -223,6 +216,10 @@ function isHexColor(value) {
   return typeof value === 'string' && /^#[\da-f]{6}$/iu.test(value);
 }
 
+function isValidPalette(palette) {
+  return Array.isArray(palette) && palette.length === 3 && palette.every(isHexColor);
+}
+
 function validateSceneCode(code) {
   if (typeof code !== 'string' || !code.trim() || code.length > MAX_SCENE_CODE_LENGTH) {
     return { script: null, reason: 'Scene code is empty or exceeds the size limit.' };
@@ -273,10 +270,17 @@ export function normalizeSceneCode(
     const scene = {
       ...expected,
       narration: expected.narration,
+      spokenSegment: expected.narration,
+      attentionHook: generated.attentionHook,
+      visualAction: generated.visualAction,
+      cameraMotion: generated.cameraMotion,
+      palette: isValidPalette(generated.palette) ? [...generated.palette] : null,
       code: result.script ? generated.code : null,
       codeError: result.reason,
       backdrop: {
-        colors: createFallbackPalette(index, visualMood, expected.narration, sceneSeed || script),
+        colors: isValidPalette(generated.palette)
+          ? [...generated.palette]
+          : createFallbackPalette(index, visualMood, expected.narration, sceneSeed || script),
       },
     };
     if (result.script) sceneScripts.set(scene, result.script);
@@ -823,123 +827,255 @@ function drawChoiceProp(context, color, time) {
   context.restore();
 }
 
-function drawMindProp(context, color, time) {
-  const centerX = WIDTH / 2;
-  const centerY = 560;
+function drawIllustratedPerson(context, x, groundY, scale, color, facing = 1, gesture = 0) {
   context.save();
-  context.strokeStyle = color;
-  context.shadowColor = color;
-  context.shadowBlur = 18;
-  context.lineWidth = 8;
-  for (let ring = 0; ring < 4; ring += 1) {
-    context.beginPath();
-    context.ellipse(
-      centerX,
-      centerY,
-      64 + ring * 31,
-      48 + ring * 23,
-      Math.sin(time * 0.4 + ring) * 0.12,
-      0,
-      Math.PI * 2,
-    );
-    context.stroke();
-  }
+  context.translate(x, groundY);
+  context.scale(scale * facing, scale);
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
   context.fillStyle = color;
-  for (let node = 0; node < 7; node += 1) {
-    const angle = (node / 7) * Math.PI * 2 + time * 0.2;
-    context.beginPath();
-    context.arc(centerX + Math.cos(angle) * 135, centerY + Math.sin(angle) * 98, 8, 0, Math.PI * 2);
-    context.fill();
-  }
+  context.strokeStyle = color;
+  context.lineWidth = 28;
+  context.beginPath();
+  context.ellipse(0, -246, 48, 58, 0, 0, Math.PI * 2);
+  context.fill();
+  context.beginPath();
+  context.roundRect(-55, -178, 110, 150, 34);
+  context.fill();
+  context.beginPath();
+  context.moveTo(-26, -38);
+  context.lineTo(-42, 0);
+  context.moveTo(26, -38);
+  context.lineTo(42, 0);
+  context.stroke();
+  context.beginPath();
+  context.moveTo(-48, -158);
+  context.quadraticCurveTo(-88, -108, -68 + gesture, -74);
+  context.moveTo(48, -158);
+  context.quadraticCurveTo(88, -108, 72 + gesture, -142);
+  context.stroke();
+  context.fillStyle = '#F7E5CB';
+  context.beginPath();
+  context.arc(-14, -254, 5, 0, Math.PI * 2);
+  context.arc(14, -254, 5, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = '#F7E5CB';
+  context.lineWidth = 4;
+  context.beginPath();
+  context.moveTo(-10, -226);
+  context.quadraticCurveTo(0, -220, 10, -226);
+  context.stroke();
   context.restore();
 }
 
-function drawGenericProp(context, color, time, seed) {
+function drawFacingCharacters(context, color, time) {
+  context.save();
+  context.fillStyle = 'rgba(3, 10, 18, 0.58)';
+  context.beginPath();
+  context.ellipse(WIDTH / 2, 800, 270, 34, 0, 0, Math.PI * 2);
+  context.fill();
+  drawIllustratedPerson(context, 235, 815, 0.72, '#213346', 1, Math.sin(time * 2) * 7);
+  drawIllustratedPerson(context, 485, 815, 0.72, '#344252', -1, Math.cos(time * 2) * 7);
+  context.restore();
+  drawPauseProp(context, color, time);
+}
+
+function drawNeuralPathways(context, color, time) {
   const centerX = WIDTH / 2;
   const centerY = 560;
   context.save();
-  context.strokeStyle = rgba(color, 0.75);
-  context.lineWidth = 4;
-  context.shadowColor = color;
-  context.shadowBlur = 24;
-  for (let ring = 0; ring < 4; ring += 1) {
+  context.globalAlpha = 0.5;
+  context.strokeStyle = color;
+  context.lineWidth = 7;
+  for (let pathIndex = 0; pathIndex < 7; pathIndex += 1) {
+    const side = pathIndex % 2 ? 1 : -1;
+    const startX = centerX + side * 24;
+    const startY = centerY - 38 + pathIndex * 12;
+    const endX = centerX + side * (120 + pathIndex * 8);
+    const endY = centerY - 160 + pathIndex * 54;
     context.beginPath();
-    context.ellipse(
-      centerX,
-      centerY,
-      55 + ring * 40,
-      82 + ring * 32,
-      (ring * 0.5) + Math.sin(time * 0.55 + ring) * 0.08,
-      0,
-      Math.PI * 2,
-    );
+    context.moveTo(startX, startY);
+    context.bezierCurveTo(centerX + side * 92, startY - 35, centerX + side * 52, endY + 36, endX, endY);
     context.stroke();
+    context.fillStyle = color;
+    context.beginPath();
+    context.arc(endX, endY, 8 + Math.sin(time * 3 + pathIndex) * 2, 0, Math.PI * 2);
+    context.fill();
   }
-  context.fillStyle = color;
+  context.restore();
+  drawIllustratedPerson(context, 270, 805, 0.72, '#253649', 1, Math.sin(time) * 6);
+  context.save();
+  context.fillStyle = '#0C1722';
   context.beginPath();
-  context.arc(centerX, centerY, 30 + Math.sin(time * 3 + seed) * 6, 0, Math.PI * 2);
+  context.ellipse(450, 555, 105, 88, 0, 0, Math.PI * 2);
   context.fill();
   context.restore();
 }
 
-function drawFallbackArtwork(context, scene, colors, localTime, progress) {
+function drawBalanceScales(context, color, time) {
+  const centerX = WIDTH / 2 + 38;
+  const sway = Math.sin(time * 1.2) * 12;
+  context.save();
+  context.strokeStyle = '#E5C88A';
+  context.fillStyle = '#D6AF66';
+  context.lineWidth = 12;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.moveTo(centerX, 445);
+  context.lineTo(centerX, 770);
+  context.moveTo(centerX - 100, 770);
+  context.lineTo(centerX + 100, 770);
+  context.moveTo(centerX - 175, 505 + sway);
+  context.lineTo(centerX + 175, 505 - sway);
+  context.stroke();
+  context.beginPath();
+  context.arc(centerX, 450, 20, 0, Math.PI * 2);
+  context.fill();
+  for (const side of [-1, 1]) {
+    const anchorX = centerX + side * 150;
+    const drop = side * sway * 0.45;
+    context.beginPath();
+    context.moveTo(anchorX, 508 - drop);
+    context.lineTo(anchorX - 48, 625 - drop);
+    context.moveTo(anchorX, 508 - drop);
+    context.lineTo(anchorX + 48, 625 - drop);
+    context.stroke();
+    context.beginPath();
+    context.ellipse(anchorX, 630 - drop, 64, 15, 0, 0, Math.PI);
+    context.fill();
+    context.fillStyle = side < 0 ? color : '#F4D887';
+    context.beginPath();
+    context.arc(anchorX, 585 - drop, 23 + Math.sin(time * 2 + side) * 3, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#D6AF66';
+  }
+  context.restore();
+  drawIllustratedPerson(context, 175, 815, 0.66, '#26394D', 1, Math.sin(time * 1.4) * 10);
+}
+
+function drawAscendingSteps(context, color, time) {
+  context.save();
+  context.fillStyle = 'rgba(17, 33, 47, 0.95)';
+  for (let step = 0; step < 5; step += 1) {
+    const x = 170 + step * 73;
+    const y = 770 - step * 68;
+    context.beginPath();
+    context.roundRect(x, y, 92, 48, 8);
+    context.fill();
+    context.fillStyle = color;
+    context.globalAlpha = 0.22 + step * 0.12;
+    context.fillRect(x + 5, y + 5, 82, 6);
+    context.globalAlpha = 1;
+    context.fillStyle = 'rgba(17, 33, 47, 0.95)';
+  }
+  context.restore();
+  drawIllustratedPerson(context, 490 + Math.sin(time * 1.8) * 8, 500, 0.62, '#E2C58A', -1, Math.sin(time * 2) * 12);
+}
+
+function drawLockedTrap(context, color, time) {
+  context.save();
+  context.strokeStyle = 'rgba(190, 207, 220, 0.74)';
+  context.lineWidth = 12;
+  context.beginPath();
+  context.roundRect(335, 440, 225, 300, 24);
+  context.stroke();
+  for (let bar = 1; bar < 5; bar += 1) {
+    context.beginPath();
+    context.moveTo(335 + bar * 37, 450);
+    context.lineTo(335 + bar * 37, 730);
+    context.stroke();
+  }
+  context.fillStyle = color;
+  context.beginPath();
+  context.roundRect(415, 575, 72, 64, 12);
+  context.fill();
+  context.strokeStyle = color;
+  context.lineWidth = 10;
+  context.beginPath();
+  context.arc(451, 572, 25, Math.PI, 0);
+  context.stroke();
+  context.fillStyle = '#172432';
+  context.beginPath();
+  context.arc(451, 604, 7, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+  drawIllustratedPerson(context, 245, 815, 0.7, '#324255', 1, Math.sin(time * 2) * 12);
+}
+
+function drawRevealScene(context, color, time) {
+  context.save();
+  context.globalAlpha = 0.16 + Math.sin(time * 1.5) * 0.03;
+  context.beginPath();
+  context.moveTo(470, 560);
+  context.lineTo(220, 360);
+  context.lineTo(220, 790);
+  context.closePath();
+  context.fillStyle = color;
+  context.fill();
+  context.globalAlpha = 1;
+  context.fillStyle = '#172535';
+  context.beginPath();
+  context.roundRect(418, 390, 142, 390, 20);
+  context.fill();
+  context.strokeStyle = color;
+  context.lineWidth = 8;
+  context.beginPath();
+  context.roundRect(418, 390, 142, 390, 20);
+  context.stroke();
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(530, 585 + Math.sin(time * 2) * 4, 10, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+  drawIllustratedPerson(context, 285, 815, 0.72, '#33475A', 1, 16 + Math.sin(time * 1.4) * 8);
+}
+
+function drawFallbackArtwork(context, scene, colors, localTime) {
   const narration = String(scene.narration || scene.narrationSlice || '');
   const text = narration.toLowerCase();
   const accent = colors[2];
-  if (/(?:phone|mobile|notification|message|screen|phone|mobile|notification|message|screen|मोबाइल|फोन|सूचना)/iu.test(text)) {
+  if (/(?:pause|silence|silent|listen|talk|conversation|khamosh|chup|sannata|baat|suno|खामोश|चुप|सन्नाटा)/iu.test(text)) {
+    drawFacingCharacters(context, accent, localTime);
+  } else if (/(?:neural|pathway|brain|thought|focus|dimaag|dimag|soch|mann|vichaar|vichar|दिमाग|सोच)/iu.test(text)) {
+    drawNeuralPathways(context, accent, localTime);
+  } else if (/(?:balance|scale|fair|decision|faisla|santulan|तुलना|संतुलन)/iu.test(text)) {
+    drawBalanceScales(context, accent, localTime);
+  } else if (/(?:step|progress|rise|success|manzil|kadam|aage|उन्नति|कदम|मंजिल)/iu.test(text)) {
+    drawAscendingSteps(context, accent, localTime);
+  } else if (/(?:trap|locked|lock|cage|jaal|bandhan|escape|nikal|जाल|फँस|फंस|ताला)/iu.test(text)) {
+    drawLockedTrap(context, accent, localTime);
+  } else if (/(?:secret|reveal|truth|raaz|sach|roshni|rahasya|सच|रहस्य|राज़|राज)/iu.test(text)) {
+    drawRevealScene(context, accent, localTime);
+  } else if (/(?:phone|mobile|notification|message|screen|मोबाइल|फोन|सूचना)/iu.test(text)) {
     drawPhoneProp(context, accent, localTime);
-  } else if (/(?:silence|silent|pause|listen|talk|conversation|khamosh|chup|sannata|baat|suno)/iu.test(text)) {
-    drawPauseProp(context, accent, localTime);
   } else if (/(?:habit|reward|dopamine|grow|growth|aadat|inaam|reward|vikas|badhta|growing)/iu.test(text)) {
     drawHabitProp(context, accent, localTime);
   } else if (/(?:time|clock|hour|waqt|samay|ghadi|pal)/iu.test(text)) {
     drawTimeProp(context, accent, localTime);
   } else if (/(?:choice|choose|decision|path|trap|loop|raasta|rasta|faisla|jaal|vikalp)/iu.test(text)) {
     drawChoiceProp(context, accent, localTime);
-  } else if (/(?:mind|brain|thought|focus|dimaag|dimag|soch|mann|vichaar|vichar)/iu.test(text)) {
-    drawMindProp(context, accent, localTime);
   } else {
-    drawGenericProp(context, accent, localTime, hashString(narration) % 10);
+    drawRevealScene(context, accent, localTime);
   }
-
-  const words = narration
-    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
-    .split(/\s+/u)
-    .filter((word) => word.length > 2 && !STOP_WORDS.has(word.toLowerCase()))
-    .slice(0, 3);
-  context.save();
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.font = '700 52px Arial';
-  context.lineJoin = 'round';
-  context.lineWidth = 8;
-  context.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-  const phrase = words.join(' ');
-  context.strokeText(phrase, WIDTH / 2, 820);
-  context.fillStyle = accent;
-  context.fillText(phrase, WIDTH / 2, 820);
-  context.globalAlpha = 0.7;
-  context.fillStyle = '#FFFFFF';
-  context.font = '500 22px Arial';
-  context.fillText(`${Math.round(progress * 100)}%`, WIDTH / 2, 880);
-  context.restore();
 }
 
-export function normalizeHookText(text, maxCharacters = 26) {
-  const limit = Math.max(1, Math.floor(safeNumber(maxCharacters, 26)));
+export function normalizeHookText(text, maxCharacters = 48) {
+  const limit = Math.max(1, Math.floor(safeNumber(maxCharacters, 48)));
   const clean = String(text || '')
     .replace(/\.{2,}|…/gu, ' ')
     .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
-  const words = clean.split(/\s+/u).filter(Boolean).slice(0, 4);
+  const words = clean.split(/\s+/u).filter(Boolean);
   let result = '';
-  for (const word of words) {
+  for (const word of words.slice(0, 4)) {
     const candidate = result ? `${result} ${word}` : word;
-    if (Array.from(candidate).length <= limit) result = candidate;
-    else break;
+    if (Array.from(candidate).length > limit) break;
+    result = candidate;
   }
-  return result || Array.from(words[0] || '').slice(0, limit).join('');
+  return result.split(/\s+/u).filter(Boolean).length >= 3
+    ? result
+    : 'Yeh baat jaan lo';
 }
 
 function drawHookBanner(context, text) {
@@ -949,24 +1085,12 @@ function drawHookBanner(context, text) {
   context.save();
   context.font = `800 ${fontSize}px Arial`;
   const maxWidth = WIDTH - 96;
-  fontSize = clamp(Math.floor(fontSize * maxWidth / Math.max(1, context.measureText(hook).width)), 46, 54);
+  const longestWord = Math.max(...hook.split(/\s+/u).map((word) => context.measureText(word).width));
+  fontSize = clamp(Math.floor(fontSize * maxWidth / Math.max(1, longestWord)), 24, 54);
   context.font = `800 ${fontSize}px Arial`;
-  const tokens = [];
-  for (const word of hook.split(/\s+/u).filter(Boolean)) {
-    let chunk = '';
-    for (const character of Array.from(word)) {
-      if (chunk && context.measureText(`${chunk}${character}`).width > maxWidth) {
-        tokens.push(chunk);
-        chunk = character;
-      } else {
-        chunk += character;
-      }
-    }
-    if (chunk) tokens.push(chunk);
-  }
   const lines = [];
   let current = '';
-  for (const word of tokens) {
+  for (const word of hook.split(/\s+/u).filter(Boolean)) {
     const next = current ? `${current} ${word}` : word;
     if (context.measureText(next).width > maxWidth && current) {
       lines.push(current);
@@ -1075,7 +1199,7 @@ function renderSceneCanvas(scene, localTime, duration, options = {}) {
     ? executeSceneCode(scene, context, localTime, progress)
     : false;
   if (!renderedGeneratedScene) {
-    drawFallbackArtwork(context, scene, colors, localTime, progress);
+    drawFallbackArtwork(context, scene, colors, localTime);
   }
   context.restore();
   context.restore();

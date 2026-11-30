@@ -95,6 +95,23 @@ test('fallback scenes use narration-driven palettes and no fixed compositions', 
   assert.equal(new Set(scenes.map(({ backdrop }) => backdrop.colors.join(','))).size, 4);
 });
 
+test('offline fallback illustrates pause, neural, balance, steps, and trap keywords differently', () => {
+  const colors = ['#101820', '#29445A', '#F3C969'];
+  const narrations = [
+    'Do log chup rehkar baat sunte hain.',
+    'Dimaag ke neural pathways nayi soch jagate hain.',
+    'Faisle ka santulan har taraf dikhata hai.',
+    'Kadam badhakar manzil tak pahunch jao.',
+    'Jaal ka tala tod kar bahar niklo.',
+  ];
+  const frames = narrations.map((narration) => renderVectorSceneFrame({
+    narration,
+    backdrop: { colors },
+  }, 0, 1, 6, 18));
+
+  assert.equal(new Set(frames.map((frame) => frame.toString('base64'))).size, narrations.length);
+});
+
 test('scene-code validation requires exact narration, timings, and bounded JavaScript', () => {
   const { script, subtitleBeats } = createStory();
   const generated = createSceneCode(script, subtitleBeats);
@@ -148,12 +165,13 @@ test('a generated scene error or timeout falls back for that scene only', () => 
   }
 });
 
-test('hook text is limited to 26 characters and four words without ellipsis truncation', () => {
+test('hook text uses three or four complete words without ellipsis or mid-word truncation', () => {
   const hook = normalizeHookText('SOCH BADLO AUR ZINDAGI KO PHIR SE BADLO... EXTRA WORD');
 
-  assert.ok(Array.from(hook).length <= 26);
-  assert.ok(hook.split(/\s+/u).length <= 4);
+  assert.ok(Array.from(hook).length <= 48);
+  assert.ok(hook.split(/\s+/u).length >= 3 && hook.split(/\s+/u).length <= 4);
   assert.doesNotMatch(hook, /\.{3}|…/u);
+  assert.equal(normalizeHookText('Soch badlo'), 'Yeh baat jaan lo');
 });
 
 test('24-second story renders four continuous, captioned scenes within the frame and time budgets', async () => {

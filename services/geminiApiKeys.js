@@ -8,8 +8,23 @@ const RETRYABLE_CODES = new Set([
   'UNAVAILABLE',
 ]);
 const KEY_FAILURE_STATUSES = new Set([401, 403, 429]);
-const MAX_RETRIES = 3;
+const DEFAULT_TEXT_MODELS = Object.freeze([
+  'gemini-3.8-flash',
+  'gemini-3.8-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+]);
 let nextKeyIndex = 0;
+
+export function getGeminiTextModels() {
+  const configuredModels = (process.env.GEMINI_TEXT_MODELS ?? '')
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean);
+  return configuredModels.length
+    ? [...new Set(configuredModels)]
+    : [...DEFAULT_TEXT_MODELS];
+}
 
 export function getGeminiApiKeys() {
   const keys = [
@@ -65,7 +80,11 @@ function getErrorCode(error) {
 
 function getErrorStatus(error) {
   if (!error || typeof error !== 'object') return null;
-  const status = Number(error.status ?? error.statusCode);
+  const rawStatus = error.status
+    ?? error.statusCode
+    ?? error.response?.status
+    ?? (/^\d{3}$/u.test(String(error.code ?? '')) ? error.code : undefined);
+  const status = Number(rawStatus);
   return Number.isInteger(status) ? status : null;
 }
 
@@ -116,12 +135,28 @@ function attemptKey(attempt) {
 }
 
 function findNextAttempt(current, attempted, keys, models, axis) {
-  const axisLength = axis === 'key' ? keys.length : models.length;
-  for (let offset = 1; offset < axisLength; offset += 1) {
-    const candidate = axis === 'key'
-      ? { keyIndex: (current.keyIndex + offset) % keys.length, modelIndex: current.modelIndex }
-      : { keyIndex: current.keyIndex, modelIndex: (current.modelIndex + offset) % models.length };
-    if (!attempted.has(attemptKey(candidate))) return candidate;
+  const keyOffsets = axis === 'key'
+    ? [...Array(keys.length - 1).keys()].map((offset) => offset + 1).concat(0)
+    : [...Array(keys.length).keys()];
+  const modelOffsets = axis === 'model'
+    ? [...Array(models.length - 1).keys()].map((offset) => offset + 1).concat(0)
+    : [...Array(models.length).keys()];
+  const keyFirst = axis === 'key';
+  const outerOffsets = keyFirst ? keyOffsets : modelOffsets;
+  const innerOffsets = keyFirst ? modelOffsets : keyOffsets;
+  for (const outerOffset of outerOffsets) {
+    for (const innerOffset of innerOffsets) {
+      const candidate = keyFirst
+        ? {
+            keyIndex: (current.keyIndex + outerOffset) % keys.length,
+            modelIndex: (current.modelIndex + innerOffset) % models.length,
+          }
+        : {
+            keyIndex: (current.keyIndex + innerOffset) % keys.length,
+            modelIndex: (current.modelIndex + outerOffset) % models.length,
+          };
+      if (!attempted.has(attemptKey(candidate))) return candidate;
+    }
   }
   return null;
 }
@@ -130,7 +165,7 @@ export async function runGeminiWithFallback({
   models,
   invoke,
   apiKeys = getGeminiApiKeys(),
-  maxRetries = MAX_RETRIES,
+  maxRetries,
 }) {
   if (!Array.isArray(models) || models.length === 0 || models.some((model) => !model)) {
     throw new Error('At least one Gemini model must be configured.');
@@ -141,8 +176,9 @@ export async function runGeminiWithFallback({
   if (typeof invoke !== 'function') {
     throw new Error('A Gemini request function is required.');
   }
-  if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > MAX_RETRIES) {
-    throw new Error(`Gemini fallback allows between 0 and ${MAX_RETRIES} retries.`);
+  const retryLimit = maxRetries ?? (apiKeys.length * models.length) - 1;
+  if (!Number.isInteger(retryLimit) || retryLimit < 0 || retryLimit >= apiKeys.length * models.length) {
+    throw new Error('Gemini fallback retries must be within the configured key/model pair count.');
   }
 
   const startKeyIndex = nextKeyIndex % apiKeys.length;
@@ -151,7 +187,7 @@ export async function runGeminiWithFallback({
   const attempted = new Set();
   let lastError;
 
-  for (let attemptNumber = 0; attemptNumber <= maxRetries; attemptNumber += 1) {
+  for (let attemptNumber = 0; attemptNumber <= retryLimit; attemptNumber += 1) {
     attempted.add(attemptKey(current));
     const model = models[current.modelIndex];
     try {
@@ -162,7 +198,7 @@ export async function runGeminiWithFallback({
       };
     } catch (error) {
       lastError = error;
-      if (!isRetryableGeminiError(error) || attemptNumber === maxRetries) {
+      if (!isRetryableGeminiError(error) || attemptNumber === retryLimit) {
         throw error;
       }
 
@@ -170,8 +206,7 @@ export async function runGeminiWithFallback({
       console.warn(
         `[gemini] Key ${current.keyIndex + 1}, model ${model} failed${getErrorStatus(error) ? ` (${getErrorStatus(error)})` : ''}; trying a bounded fallback.`,
       );
-      current = findNextAttempt(current, attempted, apiKeys, models, preferredAxis)
-        ?? findNextAttempt(current, attempted, apiKeys, models, preferredAxis === 'key' ? 'model' : 'key');
+      current = findNextAttempt(current, attempted, apiKeys, models, preferredAxis);
       if (!current) throw error;
     }
   }
