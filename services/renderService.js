@@ -20,8 +20,8 @@ const SFX_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'sfx');
 const AUDIO_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'audio');
 const FONT_DIRECTORY = path.join(PROJECT_ROOT, 'assets', 'fonts');
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
-const MIN_DURATION_SECONDS = 18;
-const MAX_DURATION_SECONDS = 24;
+const MIN_DURATION_SECONDS = 25;
+const MAX_DURATION_SECONDS = 36;
 const FFMPEG_TIMEOUT_MS = 180 * 1000;
 const VIDEO_ENCODE_TIMEOUT_MS = 15 * 1000;
 const TOTAL_ENCODE_TIMEOUT_MS = 45_000;
@@ -93,13 +93,13 @@ async function createFallbackMusic(outputPath) {
     '[0:a]volume=0.22[tone1]',
     '[1:a]volume=0.12[tone2]',
     '[2:a]volume=0.05[tone3]',
-    '[tone1][tone2][tone3]amix=inputs=3:duration=longest:normalize=0,lowpass=f=220,volume=12,afade=t=in:st=0:d=1,afade=t=out:st=24:d=1[aout]',
+    '[tone1][tone2][tone3]amix=inputs=3:duration=longest:normalize=0,lowpass=f=220,volume=12,afade=t=in:st=0:d=1,afade=t=out:st=35:d=1[aout]',
   ].join(';');
   const args = [
     '-y',
-    '-f', 'lavfi', '-i', 'sine=frequency=55:sample_rate=44100:duration=25',
-    '-f', 'lavfi', '-i', 'sine=frequency=82.41:sample_rate=44100:duration=25',
-    '-f', 'lavfi', '-i', 'sine=frequency=110:sample_rate=44100:duration=25',
+    '-f', 'lavfi', '-i', 'sine=frequency=55:sample_rate=44100:duration=36',
+    '-f', 'lavfi', '-i', 'sine=frequency=82.41:sample_rate=44100:duration=36',
+    '-f', 'lavfi', '-i', 'sine=frequency=110:sample_rate=44100:duration=36',
     '-filter_complex', musicFilter,
   ];
   try {
@@ -117,7 +117,7 @@ async function createFallbackMusic(outputPath) {
     ], {
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
-      timeout: FFMPEG_TIMEOUT_MS,
+      timeout: TOTAL_ENCODE_TIMEOUT_MS,
       killSignal: 'SIGKILL',
     });
   } catch (error) {
@@ -251,9 +251,9 @@ export function buildSceneClipOutputOptions(sceneDuration) {
     '-r', String(VIDEO_FPS),
     '-c:v', 'libx264',
     '-preset', 'ultrafast',
-    '-crf', '28',
-    '-maxrate', '4M',
-    '-bufsize', '2M',
+    '-b:v', '400k',
+    '-maxrate', '450k',
+    '-bufsize', '450k',
     '-pix_fmt', 'yuv420p',
     '-an',
   ];
@@ -417,7 +417,7 @@ async function mixFinalAudio({
     '-map', '[aout]',
     '-c:v', 'copy',
     '-c:a', 'aac',
-    '-b:a', '128k',
+    '-b:a', '64k',
     '-ac', '1',
     '-ar', '44100',
     '-t', String(durationSeconds),
@@ -506,12 +506,12 @@ export function buildVectorRenderCommand({
     '-r', String(VIDEO_FPS),
     '-c:v', 'libx264',
     '-preset', 'ultrafast',
-    '-crf', '28',
-    '-maxrate', '4M',
-    '-bufsize', '2M',
+    '-b:v', '400k',
+    '-maxrate', '450k',
+    '-bufsize', '450k',
     '-pix_fmt', 'yuv420p',
     '-c:a', 'aac',
-    '-b:a', '128k',
+    '-b:a', '64k',
     '-ac', '1',
     '-ar', '44100',
     '-shortest',

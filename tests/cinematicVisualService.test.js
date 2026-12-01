@@ -86,6 +86,25 @@ test('scene narration slices follow timed subtitle words when speech pacing is u
   ]);
 });
 
+test('25-35 second narration is split into eight timestamped micro-beats', () => {
+  const words = Array.from({ length: 64 }, (_, index) => `word${index}`);
+  const script = words.join(' ');
+  const subtitleBeats = Array.from({ length: 8 }, (_, index) => ({
+    start: index * 4,
+    end: (index + 1) * 4,
+    text: words.slice(index * 8, (index + 1) * 8).join(' '),
+  }));
+  const scenes = createNarrationSegments(script, 32, subtitleBeats);
+
+  assert.equal(scenes.length, 8);
+  assert.deepEqual(scenes.map(({ start, end }) => [start, end]), Array.from(
+    { length: 8 },
+    (_, index) => [index * 4, (index + 1) * 4],
+  ));
+  assert.equal(scenes.map(({ narration }) => narration).join(' '), script);
+  assert.deepEqual(scenes.flatMap(({ subtitleBeats: beats }) => beats), subtitleBeats);
+});
+
 test('fallback scenes use narration-driven palettes and no fixed compositions', () => {
   const { script, subtitleBeats } = createStory();
   const scenes = createFallbackPlan(script, 24, 'dark and curious', subtitleBeats);
@@ -125,6 +144,10 @@ test('scene-code validation requires exact narration, timings, and bounded JavaS
   assert.deepEqual(normalized.map(({ narration }) => narration), generated.map(({ narration }) => narration));
   assert.ok(normalized.every(({ code }) => typeof code === 'string'));
   assert.equal(normalizeSceneCode(generated.slice(0, -1), script, 24, 'dark', subtitleBeats), null);
+  assert.equal(normalizeSceneCode(generated.map((scene) => ({
+    ...scene,
+    code: 'x'.repeat(3100),
+  })), script, 24, 'dark', subtitleBeats), null);
   assert.equal(normalizeSceneCode(generated.map((scene, index) => (
     index === 1 ? { ...scene, narration: 'different spoken text' } : scene
   )), script, 24, 'dark', subtitleBeats), null);
@@ -245,6 +268,35 @@ test('24-second offline story renders one captioned sequence within the frame an
       visuals.captions.cues.flatMap(({ words }) => words.map(({ text }) => text)),
       subtitleBeats.flatMap(({ text }) => text.split(/\s+/u)),
     );
+  } finally {
+    await rm(workDirectory, { recursive: true, force: true });
+  }
+});
+
+test('35-second eight-beat story stays within the 2.8 MB JPEG frame budget', async () => {
+  const words = Array.from({ length: 80 }, (_, index) => `story${index}`);
+  const script = words.join(' ');
+  const subtitleBeats = Array.from({ length: 8 }, (_, index) => ({
+    start: index * 4.375,
+    end: (index + 1) * 4.375,
+    text: words.slice(index * 10, (index + 1) * 10).join(' '),
+  }));
+  const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'dimag-eight-beat-vector-'));
+  try {
+    const visuals = await createCinematicVisuals({
+      script,
+      durationSeconds: 35,
+      subtitleBeats,
+      visualMood: 'dark, atmospheric and suspenseful',
+      workDirectory,
+    });
+
+    assert.equal(visuals.generatedSceneCode.length, 8);
+    assert.deepEqual(visuals.scenes.map(({ frameCount }) => frameCount), [280]);
+    assert.ok(visuals.scenes[0].frameBytes < 2_800_000);
+    assert.equal(CINEMATIC_FRAME_WIDTH, 540);
+    assert.equal(CINEMATIC_FRAME_HEIGHT, 960);
+    assert.equal(CINEMATIC_FRAME_RATE, 8);
   } finally {
     await rm(workDirectory, { recursive: true, force: true });
   }

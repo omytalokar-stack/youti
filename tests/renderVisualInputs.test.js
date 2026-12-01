@@ -69,7 +69,7 @@ test('scene clips use a bounded encode duration and the low-cost H.264 preset', 
   assert.deepEqual(options.slice(options.indexOf('-t'), options.indexOf('-r')), ['-t', '4.500']);
   assert.equal(options[options.indexOf('-r') + 1], String(CINEMATIC_FRAME_RATE));
   assert.ok(options.includes('ultrafast'));
-  assert.ok(options.includes('28'));
+  assert.ok(options.includes('400k'));
   assert.ok(options.includes('1'));
   assert.throws(() => buildSceneClipOutputOptions(0), /positive finite number/);
 });
@@ -163,6 +163,9 @@ test('vector scenes and mixed audio are encoded together in one bounded FFmpeg p
   assert.equal(argumentsList[argumentsList.indexOf('-r') + 1], String(CINEMATIC_FRAME_RATE));
   assert.equal(argumentsList[argumentsList.indexOf('-c:v') + 1], 'libx264');
   assert.equal(argumentsList[argumentsList.indexOf('-preset') + 1], 'ultrafast');
+  assert.equal(argumentsList[argumentsList.indexOf('-b:v') + 1], '400k');
+  assert.equal(argumentsList[argumentsList.indexOf('-maxrate') + 1], '450k');
+  assert.equal(argumentsList[argumentsList.indexOf('-b:a') + 1], '64k');
   assert.equal(argumentsList[argumentsList.indexOf('-t') + 1], '24');
 });
 

@@ -11,9 +11,9 @@ const HEIGHT = 1280;
 const OUTPUT_WIDTH = 540;
 const OUTPUT_HEIGHT = 960;
 const FPS = 8;
-const MAX_TEMP_FRAME_BYTES = 2_000_000;
-const MAX_STORY_FRAMES = 192;
-const FRAME_QUALITY = 16;
+const MAX_TEMP_FRAME_BYTES = 2_800_000;
+const MAX_STORY_FRAMES = 288;
+const FRAME_QUALITY = 12;
 const SCENE_TRANSITION_SECONDS = 0.5;
 const SCENE_TRANSITION_BACKDROP = '#071019';
 const SCENE_EXECUTION_TIMEOUT_MS = 350;
@@ -56,9 +56,10 @@ function isValidBeat(beat, durationSeconds) {
 }
 
 function getSceneCount(durationSeconds, requestedCount) {
-  if (Number.isInteger(requestedCount) && requestedCount >= 1 && requestedCount <= 4) {
+  if (Number.isInteger(requestedCount) && requestedCount >= 1 && requestedCount <= 8) {
     return requestedCount;
   }
+  if (durationSeconds >= 25) return 8;
   if (durationSeconds >= 18) return 4;
   return Math.min(4, Math.max(1, Math.ceil(durationSeconds / 4.5)));
 }
@@ -252,7 +253,12 @@ export function normalizeSceneCode(
   sceneSeed = '',
 ) {
   const segments = createNarrationSegments(script, durationSeconds, subtitleBeats);
-  if (!Array.isArray(candidate) || candidate.length !== segments.length) return null;
+  if (
+    !Array.isArray(candidate) ||
+    candidate.length !== segments.length ||
+    candidate.some((scene) => typeof scene?.code !== 'string') ||
+    candidate.reduce((total, scene) => total + scene.code.length, 0) > 12000
+  ) return null;
 
   const normalized = [];
   for (let index = 0; index < segments.length; index += 1) {
@@ -1513,7 +1519,7 @@ async function createVectorStoryFrames({
           sceneIndex,
           localTime,
           scene.end - scene.start,
-          12,
+          10,
           overlays,
         );
       }

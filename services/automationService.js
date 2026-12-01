@@ -18,6 +18,16 @@ const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const RENDERS_DIRECTORY = path.join(PROJECT_ROOT, 'renders');
 const UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
+let renderQueue = Promise.resolve();
+
+export function withSequentialRenderLock(task) {
+  if (typeof task !== 'function') {
+    throw new TypeError('A task function is required for the sequential render lock.');
+  }
+  const result = renderQueue.then(task);
+  renderQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
 
 async function renderAutomatedShort(channelId, runStage = runPublishStage) {
   await runStage('preparing-workspace', async () => {
@@ -75,66 +85,70 @@ async function renderAutomatedShort(channelId, runStage = runPublishStage) {
 }
 
 export async function previewAutomatedShort(channelId) {
-  const { generated, rendered } = await renderAutomatedShort(channelId, runPreviewStage);
-  return {
-    ok: true,
-    videoUrl: '/renders/short_output.mp4',
-    title: generated.title,
-    hook: generated.hook,
-    script: generated.script,
-    durationSeconds: rendered.durationSeconds,
-  };
+  return withSequentialRenderLock(async () => {
+    const { generated, rendered } = await renderAutomatedShort(channelId, runPreviewStage);
+    return {
+      ok: true,
+      videoUrl: '/renders/short_output.mp4',
+      title: generated.title,
+      hook: generated.hook,
+      script: generated.script,
+      durationSeconds: rendered.durationSeconds,
+    };
+  });
 }
 
 export async function publishAutomatedShort(channelId) {
-  const credential = await runPublishStage('loading-channel-credentials', () =>
-    YouTubeCredential.findOne({ channelId }).lean());
-  if (!credential) {
-    const error = new Error('YouTube channel is not connected.');
-    error.statusCode = 401;
-    throw error;
-  }
-  if (!credential.grantedScopes?.includes(UPLOAD_SCOPE)) {
-    const error = new Error('Upload permission has not been granted for this channel. Reconnect it in Settings before automation can publish.');
-    error.statusCode = 403;
-    throw error;
-  }
+  return withSequentialRenderLock(async () => {
+    const credential = await runPublishStage('loading-channel-credentials', () =>
+      YouTubeCredential.findOne({ channelId }).lean());
+    if (!credential) {
+      const error = new Error('YouTube channel is not connected.');
+      error.statusCode = 401;
+      throw error;
+    }
+    if (!credential.grantedScopes?.includes(UPLOAD_SCOPE)) {
+      const error = new Error('Upload permission has not been granted for this channel. Reconnect it in Settings before automation can publish.');
+      error.statusCode = 403;
+      throw error;
+    }
 
-  const { memory, generated, rendered, learningWarning } = await renderAutomatedShort(channelId);
-  const publishPrivacy = memory.publishPrivacy ?? 'private';
-  const uploaded = await runPublishStage('uploading-to-youtube', () => uploadVideoToYouTube(channelId, {
-    filePath: rendered.outputPath,
-    title: generated.title,
-    description: generated.description,
-    tags: generated.tags,
-  }, { privacyStatus: publishPrivacy }));
+    const { memory, generated, rendered, learningWarning } = await renderAutomatedShort(channelId);
+    const publishPrivacy = memory.publishPrivacy ?? 'private';
+    const uploaded = await runPublishStage('uploading-to-youtube', () => uploadVideoToYouTube(channelId, {
+      filePath: rendered.outputPath,
+      title: generated.title,
+      description: generated.description,
+      tags: generated.tags,
+    }, { privacyStatus: publishPrivacy }));
 
-  await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
-    { channelId, videoId: uploaded.videoId },
-    {
-      $set: {
-        channelId,
-        videoId: uploaded.videoId,
-        title: uploaded.title,
-        hookUsed: generated.hook,
-        tags: generated.tags,
-        uploadDate: new Date(),
-        status: uploaded.privacyStatus,
+    await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
+      { channelId, videoId: uploaded.videoId },
+      {
+        $set: {
+          channelId,
+          videoId: uploaded.videoId,
+          title: uploaded.title,
+          hookUsed: generated.hook,
+          tags: generated.tags,
+          uploadDate: new Date(),
+          status: uploaded.privacyStatus,
+        },
       },
-    },
-    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-  ));
-  memory.lastAutonomousRun = new Date();
-  await runPublishStage('saving-channel-memory', () => memory.save());
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    ));
+    memory.lastAutonomousRun = new Date();
+    await runPublishStage('saving-channel-memory', () => memory.save());
 
-  return {
-    channelId,
-    videoId: uploaded.videoId,
-    title: uploaded.title,
-    url: uploaded.url,
-    privacyStatus: uploaded.privacyStatus,
-    durationSeconds: rendered.durationSeconds,
-    uploadedAt: memory.lastAutonomousRun.toISOString(),
-    ...(learningWarning ? { learningWarning } : {}),
-  };
+    return {
+      channelId,
+      videoId: uploaded.videoId,
+      title: uploaded.title,
+      url: uploaded.url,
+      privacyStatus: uploaded.privacyStatus,
+      durationSeconds: rendered.durationSeconds,
+      uploadedAt: memory.lastAutonomousRun.toISOString(),
+      ...(learningWarning ? { learningWarning } : {}),
+    };
+  });
 }

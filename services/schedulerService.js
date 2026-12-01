@@ -13,9 +13,20 @@ const DEFAULT_DAILY_SCHEDULE = '0 16 * * *';
 const RETRY_SCHEDULE = '*/30 * * * *';
 const DEFAULT_TIMEZONE = 'Asia/Kolkata';
 const DEFAULT_START_HOUR = 16;
+const CHANNEL_STAGGER_MS = 10 * 60 * 1000;
 let scheduledTask = null;
 let retryTask = null;
 let scheduleInProgress = false;
+
+export function getNextChannelStartAt(previousStartAt, now = Date.now()) {
+  return previousStartAt === null
+    ? now
+    : Math.max(now, previousStartAt + CHANNEL_STAGGER_MS);
+}
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
 
 async function runScheduledAutomation(timezone, startHour) {
   if (scheduleInProgress) {
@@ -23,9 +34,10 @@ async function runScheduledAutomation(timezone, startHour) {
     return;
   }
   scheduleInProgress = true;
+  let previousChannelStartedAt = null;
   try {
     console.info('[automation] Cycle check: loading connected channels.');
-    const channelIds = await YouTubeCredential.distinct('channelId');
+    const channelIds = (await YouTubeCredential.distinct('channelId')).sort();
     for (const channelId of channelIds) {
       let leaseId;
       let cycleDate;
@@ -48,6 +60,10 @@ async function runScheduledAutomation(timezone, startHour) {
           continue;
         }
         console.info(`[automation] Cycle check: channel ${channelId} has a pending cycle for ${cycleDate}.`);
+
+        const nextChannelStartAt = getNextChannelStartAt(previousChannelStartedAt);
+        await delay(Math.max(0, nextChannelStartAt - Date.now()));
+        previousChannelStartedAt = Date.now();
 
         step = 'claiming-publish-lease';
         leaseId = await claimChannelLease(channelId);
