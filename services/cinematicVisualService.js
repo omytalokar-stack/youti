@@ -541,7 +541,7 @@ function createSafeCanvasFacade(context) {
     Object.defineProperty(facade, method, {
       value: safeHostFunction((...args) => {
         if (args.length < count) throw new TypeError(`Canvas ${method} needs ${count} numbers.`);
-        const values = args.slice(0, count).map(canvasNumber);
+        const values = args.slice(0, method === 'roundRect' ? 5 : count).map(canvasNumber);
         context[method](...values);
       }),
       enumerable: true,
@@ -666,6 +666,7 @@ function executeSceneCode(scene, context, localTime, progress) {
     if (executor.failed) return false;
 
     facade = createSafeCanvasFacade(context);
+    executor.sandbox.rig = createRigFacade(facade.facade);
     executor.sandbox.__canvasContext = facade.facade;
     executor.sandbox.__canvasWidth = WIDTH;
     executor.sandbox.__canvasHeight = HEIGHT;
@@ -690,6 +691,529 @@ function executeSceneCode(scene, context, localTime, progress) {
   } finally {
     facade?.restoreAll();
   }
+}
+
+const CARTOON_EMOTIONS = new Set(['neutral', 'tense', 'thinking', 'realization', 'confident']);
+const CARTOON_ACTIONS = new Set(['idle', 'pointing', 'thinking_chin', 'shielding', 'celebrating', 'reaching']);
+const ENVIRONMENT_KINDS = new Set(['studio_spotlight', 'city_night', 'mind_room', 'crossroads', 'clock_tower']);
+const PROP_KINDS = new Set([
+  'glowing_phone', 'thought_cloud', 'golden_scale', 'locked_door_key',
+  'chess_crown', 'hourglass', 'spotlight_mirror',
+]);
+const RIG_OPTION_KEYS = new Set([
+  'kind', 'x', 'y', 'groundY', 'scale', 'facing', 'gazeX', 'gazeY',
+  'emotion', 'action', 'skin', 'hair', 'jacket', 'accent', 'secondary',
+  'time', 'progress', 'focusX', 'focusY',
+]);
+
+function readRigOptions(options) {
+  const result = Object.create(null);
+  if (!options || typeof options !== 'object') return result;
+  for (const key of RIG_OPTION_KEYS) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, key);
+    } catch {
+      continue;
+    }
+    if (!descriptor || !('value' in descriptor)) continue;
+    const value = descriptor.value;
+    if (
+      typeof value === 'string' && value.length <= 32 ||
+      typeof value === 'number' && Number.isFinite(value) ||
+      typeof value === 'boolean'
+    ) result[key] = value;
+  }
+  return result;
+}
+
+function rigColor(value, fallback) {
+  return typeof value === 'string' && /^#[\da-f]{6}$/iu.test(value) ? value : fallback;
+}
+
+function rigGlow(ctx, x, y, radius, color, alpha = 0.3) {
+  const glow = ctx.createRadialGradient(x, y, 2, x, y, radius);
+  glow.addColorStop(0, rgba(color, alpha));
+  glow.addColorStop(1, 'rgba(7, 16, 25, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function drawCartoonCharacter(ctx, options = {}) {
+  const opts = readRigOptions(options);
+  const scale = clamp(safeNumber(opts.scale, 1), 0.45, 1.25);
+  const facing = opts.facing === -1 ? -1 : 1;
+  const minX = SAFE_ZONE.x + (facing === 1 ? 75 : 140) * scale;
+  const maxX = SAFE_ZONE.x + SAFE_ZONE.width - (facing === 1 ? 140 : 75) * scale;
+  const x = clamp(safeNumber(opts.x, 330), minX, maxX);
+  const groundY = clamp(safeNumber(opts.groundY, safeNumber(opts.y, 850)), SAFE_ZONE.y + 275 * scale, SAFE_ZONE.y + SAFE_ZONE.height);
+  const emotion = CARTOON_EMOTIONS.has(opts.emotion) ? opts.emotion : 'curious';
+  const action = CARTOON_ACTIONS.has(opts.action) ? opts.action : 'idle';
+  const skin = rigColor(opts.skin, '#E7B58E');
+  const hair = rigColor(opts.hair, '#182331');
+  const jacket = rigColor(opts.jacket, '#31536A');
+  const accent = rigColor(opts.accent, '#F2C66D');
+  const time = safeNumber(opts.time);
+  const gazeX = clamp(safeNumber(opts.gazeX, facing * 3), -7, 7);
+  const gazeY = clamp(safeNumber(opts.gazeY, 1), -5, 5);
+  const bob = Math.sin(time * 2.2) * 2.5;
+
+  ctx.save();
+  ctx.translate(x, groundY + bob);
+  ctx.scale(scale * facing, scale);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = rgba(accent, 0.35);
+  ctx.shadowBlur = 12;
+
+  ctx.fillStyle = 'rgba(1, 7, 13, 0.46)';
+  ctx.beginPath();
+  ctx.ellipse(0, -4, 76, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = jacket;
+  ctx.strokeStyle = '#101B27';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(-48, -154, 96, 142, 25);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = rgba(accent, 0.78);
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, -143);
+  ctx.lineTo(0, -28);
+  ctx.moveTo(-25, -93);
+  ctx.lineTo(-8, -79);
+  ctx.moveTo(25, -93);
+  ctx.lineTo(8, -79);
+  ctx.stroke();
+  ctx.fillStyle = '#172433';
+  ctx.beginPath();
+  ctx.roundRect(-39, -18, 30, 18, 8);
+  ctx.roundRect(9, -18, 30, 18, 8);
+  ctx.fill();
+
+  ctx.strokeStyle = '#172433';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(-24, -23);
+  ctx.lineTo(-31, -3);
+  ctx.moveTo(24, -23);
+  ctx.lineTo(31, -3);
+  ctx.stroke();
+
+  const leftArm = action === 'thinking_chin'
+    ? [-49, -126, -75, -100, -29, -82, -11, -93]
+    : action === 'shielding'
+      ? [-49, -126, -81, -118, -72, -79, -40, -69]
+      : action === 'celebrating'
+        ? [-49, -126, -77, -163, -88, -210, -75, -216]
+        : [-49, -126, -77, -108, -71, -70, -53, -64];
+  const rightArm = action === 'pointing' || action === 'reaching'
+    ? [49, -126, 78, -146, 104, -168, 125, -164]
+    : action === 'celebrating'
+      ? [49, -126, 77, -163, 88, -210, 75, -216]
+      : [49, -126, 78, -108, 72, -70, 54, -64];
+  ctx.strokeStyle = jacket;
+  ctx.lineWidth = 20;
+  ctx.beginPath();
+  ctx.moveTo(leftArm[0], leftArm[1]);
+  ctx.quadraticCurveTo(leftArm[2], leftArm[3], leftArm[4], leftArm[5]);
+  ctx.lineTo(leftArm[6], leftArm[7]);
+  ctx.moveTo(rightArm[0], rightArm[1]);
+  ctx.quadraticCurveTo(rightArm[2], rightArm[3], rightArm[4], rightArm[5]);
+  ctx.lineTo(rightArm[6], rightArm[7]);
+  ctx.stroke();
+
+  for (const [handX, handY] of [[leftArm[6], leftArm[7]], [rightArm[6], rightArm[7]]]) {
+    ctx.fillStyle = skin;
+    ctx.beginPath();
+    ctx.arc(handX, handY, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7F5145';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  if (action === 'pointing' || action === 'reaching') {
+    ctx.strokeStyle = skin;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(125, -164);
+    ctx.lineTo(140, -169);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = skin;
+  ctx.strokeStyle = '#7F5145';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(0, -190, 53, 62, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(-53, -186, 10, 15, 0, 0, Math.PI * 2);
+  ctx.ellipse(53, -186, 10, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = hair;
+  ctx.beginPath();
+  ctx.moveTo(-52, -205);
+  ctx.quadraticCurveTo(-59, -267, -7, -258);
+  ctx.quadraticCurveTo(31, -272, 54, -226);
+  ctx.lineTo(48, -207);
+  ctx.quadraticCurveTo(17, -231, -1, -220);
+  ctx.quadraticCurveTo(-25, -205, -52, -205);
+  ctx.fill();
+  ctx.strokeStyle = rgba(accent, 0.72);
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-35, -245);
+  ctx.quadraticCurveTo(2, -270, 37, -237);
+  ctx.stroke();
+
+  const browLift = emotion === 'realization' ? -9 : emotion === 'thinking' ? -5 : 0;
+  const browPinch = emotion === 'tense' ? 8 : 0;
+  ctx.strokeStyle = hair;
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(-34, -211 + browLift);
+  ctx.quadraticCurveTo(-21, -218 + browLift + browPinch, -9, -211);
+  ctx.moveTo(9, -211);
+  ctx.quadraticCurveTo(22, -218 + browLift + browPinch, 34, -211 + browLift);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFF3D9';
+  ctx.beginPath();
+  ctx.ellipse(-21, -194, 11, 14, 0, 0, Math.PI * 2);
+  ctx.ellipse(21, -194, 11, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#172331';
+  ctx.beginPath();
+  ctx.arc(-21 + gazeX, -194 + gazeY, 6, 0, Math.PI * 2);
+  ctx.arc(21 + gazeX, -194 + gazeY, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(-23 + gazeX, -197 + gazeY, 2, 0, Math.PI * 2);
+  ctx.arc(19 + gazeX, -197 + gazeY, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#A96559';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  if (emotion === 'realization') {
+    ctx.ellipse(0, -164, 8, 12, 0, 0, Math.PI * 2);
+  } else if (emotion === 'tense') {
+    ctx.moveTo(-12, -164);
+    ctx.quadraticCurveTo(0, -174, 12, -164);
+  } else {
+    ctx.moveTo(-13, -168);
+    ctx.quadraticCurveTo(0, emotion === 'confident' ? -155 : -159, 13, -168);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawStoryEnvironment(ctx, options = {}) {
+  const opts = readRigOptions(options);
+  const kind = ENVIRONMENT_KINDS.has(opts.kind) ? opts.kind : 'studio_spotlight';
+  const accent = rigColor(opts.accent, '#D89E61');
+  const secondary = rigColor(opts.secondary, '#5CA6C4');
+  const time = safeNumber(opts.time);
+  ctx.save();
+
+  const haloX = kind === 'crossroads' ? 360 : 430;
+  const haloY = kind === 'clock_tower' ? 480 : 570;
+  rigGlow(ctx, haloX, haloY, kind === 'studio_spotlight' ? 340 : 260, accent, 0.22);
+  rigGlow(ctx, 210, 540, 240, secondary, 0.09);
+
+  ctx.globalAlpha = 0.42;
+  ctx.fillStyle = '#102132';
+  const skylineHeights = kind === 'city_night' || kind === 'clock_tower'
+    ? [120, 185, 145, 235, 155, 205, 132]
+    : [70, 112, 82, 138, 76, 110, 66];
+  for (let index = 0; index < skylineHeights.length; index += 1) {
+    const x = 60 + index * 86;
+    const height = skylineHeights[index];
+    ctx.beginPath();
+    ctx.roundRect(x, 790 - height, 64, height, 12);
+    ctx.fill();
+    ctx.fillStyle = rgba(index % 2 ? secondary : accent, 0.54);
+    for (let row = 0; row < Math.floor(height / 38); row += 1) {
+      ctx.beginPath();
+      ctx.roundRect(x + 10, 806 - height + row * 28, 8, 11, 3);
+      ctx.roundRect(x + 34, 806 - height + row * 28, 8, 11, 3);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#102132';
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.strokeStyle = rgba(accent, 0.28);
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(60, 820);
+  ctx.quadraticCurveTo(360, 800 + Math.sin(time * 0.5) * 5, 660, 820);
+  ctx.stroke();
+  for (let line = 0; line < 5; line += 1) {
+    ctx.globalAlpha = 0.22 - line * 0.025;
+    ctx.strokeStyle = line % 2 ? secondary : accent;
+    ctx.beginPath();
+    ctx.moveTo(360, 805);
+    ctx.lineTo(60 + line * 20, 937);
+    ctx.moveTo(360, 805);
+    ctx.lineTo(660 - line * 20, 937);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  if (kind === 'crossroads') {
+    ctx.strokeStyle = rgba(accent, 0.72);
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(360, 820);
+    ctx.bezierCurveTo(355, 720, 245, 705, 176, 610);
+    ctx.moveTo(360, 820);
+    ctx.bezierCurveTo(365, 720, 475, 705, 544, 610);
+    ctx.stroke();
+    rigGlow(ctx, 176, 610, 78, secondary, 0.2);
+    rigGlow(ctx, 544, 610, 78, accent, 0.2);
+  } else if (kind === 'clock_tower') {
+    ctx.strokeStyle = rgba(secondary, 0.55);
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.roundRect(295, 340, 130, 450, 56);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(360, 440, 46, 0, Math.PI * 2);
+    ctx.moveTo(360, 440);
+    ctx.lineTo(360 + Math.cos(time * 0.7) * 28, 440 + Math.sin(time * 0.7) * 28);
+    ctx.moveTo(360, 440);
+    ctx.lineTo(360 + Math.cos(time * 0.2 - 1) * 20, 440 + Math.sin(time * 0.2 - 1) * 20);
+    ctx.stroke();
+  } else if (kind === 'mind_room') {
+    ctx.strokeStyle = rgba(secondary, 0.34);
+    ctx.lineWidth = 5;
+    for (let ring = 0; ring < 3; ring += 1) {
+      ctx.beginPath();
+      ctx.ellipse(360, 600, 125 + ring * 48, 80 + ring * 30, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (kind === 'studio_spotlight') {
+    ctx.globalAlpha = 0.13;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(360, 255);
+    ctx.lineTo(110, 825);
+    ctx.lineTo(610, 825);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    rigGlow(ctx, 360, 830, 145, accent, 0.2);
+  }
+  ctx.restore();
+}
+
+export function drawStoryProp(ctx, options = {}) {
+  const opts = readRigOptions(options);
+  const kind = PROP_KINDS.has(opts.kind) ? opts.kind : 'glowing_phone';
+  const x = clamp(safeNumber(opts.x, 470), 200, 520);
+  const y = clamp(safeNumber(opts.y, 620), 390, 800);
+  const scale = clamp(safeNumber(opts.scale, 0.55), 0.28, 0.9);
+  const accent = rigColor(opts.accent, '#F2C66D');
+  const time = safeNumber(opts.time);
+  ctx.save();
+  ctx.translate(x, y + Math.sin(time * 2) * 3);
+  ctx.scale(scale, scale);
+  rigGlow(ctx, 0, 0, 180, accent, 0.18);
+  ctx.lineWidth = 8;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 15;
+  ctx.strokeStyle = '#101C28';
+
+  if (kind === 'glowing_phone') {
+    ctx.fillStyle = '#172838';
+    ctx.beginPath();
+    ctx.roundRect(-76, -132, 152, 264, 28);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0A1723';
+    ctx.beginPath();
+    ctx.roundRect(-62, -112, 124, 224, 18);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 5;
+    for (let index = 0; index < 3; index += 1) {
+      const ny = -67 + index * 54;
+      ctx.fillStyle = rgba(accent, 0.65 - index * 0.1);
+      ctx.beginPath();
+      ctx.roundRect(-46, ny, 92, 34, 12);
+      ctx.fill();
+      ctx.fillStyle = '#FFF2CF';
+      ctx.beginPath();
+      ctx.arc(-30, ny + 17, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    rigGlow(ctx, 0, -112, 80, accent, 0.25);
+  } else if (kind === 'thought_cloud') {
+    ctx.fillStyle = '#D8E9EE';
+    ctx.strokeStyle = '#456A7D';
+    ctx.beginPath();
+    ctx.arc(-48, -8, 48, 0, Math.PI * 2);
+    ctx.arc(0, -42, 62, 0, Math.PI * 2);
+    ctx.arc(53, -5, 47, 0, Math.PI * 2);
+    ctx.roundRect(-82, -16, 164, 60, 25);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(-20, -8, 7, 0, Math.PI * 2);
+    ctx.arc(0, -8, 7, 0, Math.PI * 2);
+    ctx.arc(20, -8, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-43, 62, 10, 0, Math.PI * 2);
+    ctx.arc(-59, 88, 6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'golden_scale') {
+    ctx.strokeStyle = '#B88A42';
+    ctx.fillStyle = '#E6BC65';
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(0, -112);
+    ctx.lineTo(0, 98);
+    ctx.moveTo(-103, 99);
+    ctx.lineTo(103, 99);
+    ctx.moveTo(-112, -71);
+    ctx.lineTo(112, -71);
+    ctx.stroke();
+    for (const side of [-1, 1]) {
+      const tilt = Math.sin(time * 1.3) * side * 7;
+      ctx.beginPath();
+      ctx.moveTo(side * 96, -71 - tilt);
+      ctx.lineTo(side * 130, 28 - tilt);
+      ctx.moveTo(side * 96, -71 - tilt);
+      ctx.lineTo(side * 62, 28 - tilt);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(side * 96, 34 - tilt, 47, 14, 0, 0, Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, -111, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (kind === 'locked_door_key') {
+    ctx.fillStyle = '#26394A';
+    ctx.beginPath();
+    ctx.roundRect(-84, -118, 168, 236, 70);
+    ctx.fill();
+    ctx.strokeStyle = '#72899A';
+    ctx.stroke();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 13;
+    ctx.beginPath();
+    ctx.arc(34, 5, 23, 0, Math.PI * 2);
+    ctx.moveTo(57, 5);
+    ctx.lineTo(126, 5);
+    ctx.lineTo(126, 24);
+    ctx.moveTo(93, 5);
+    ctx.lineTo(93, 22);
+    ctx.stroke();
+    rigGlow(ctx, 40, 4, 82, accent, 0.3);
+  } else if (kind === 'chess_crown') {
+    ctx.fillStyle = '#EBCB79';
+    ctx.strokeStyle = '#8E682F';
+    ctx.beginPath();
+    ctx.moveTo(-91, 69);
+    ctx.lineTo(-72, -48);
+    ctx.lineTo(-25, -5);
+    ctx.lineTo(0, -103);
+    ctx.lineTo(28, -5);
+    ctx.lineTo(74, -48);
+    ctx.lineTo(92, 69);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(-99, 69, 198, 29, 8);
+    ctx.fill();
+    ctx.stroke();
+    for (const dotX of [-72, 0, 74]) {
+      ctx.beginPath();
+      ctx.arc(dotX, dotX === 0 ? -103 : -48, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'hourglass') {
+    ctx.strokeStyle = '#DDBB72';
+    ctx.fillStyle = rgba(accent, 0.7);
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(-65, -112);
+    ctx.lineTo(65, -112);
+    ctx.moveTo(-65, 112);
+    ctx.lineTo(65, 112);
+    ctx.moveTo(-52, -106);
+    ctx.bezierCurveTo(-55, -34, 55, -26, 52, 106);
+    ctx.moveTo(52, -106);
+    ctx.bezierCurveTo(55, -34, -55, -26, -52, 106);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-37, 46);
+    ctx.lineTo(37, 46);
+    ctx.lineTo(0, 95);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 4 + Math.sin(time * 2) * 4, 9, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#274054';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 76, 105, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 9;
+    ctx.stroke();
+    ctx.fillStyle = '#152637';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 42, 68, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#E8C882';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 26, 48, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    rigGlow(ctx, 0, 0, 105, accent, 0.22);
+  }
+  ctx.restore();
+}
+
+function createRigFacade(canvasFacade) {
+  const rig = Object.create(null);
+  const helpers = {
+    drawCartoonCharacter,
+    drawStoryEnvironment,
+    drawStoryProp,
+  };
+  for (const [name, draw] of Object.entries(helpers)) {
+    Object.defineProperty(rig, name, {
+      enumerable: true,
+      value: safeHostFunction((ctx, options) => {
+        if (ctx !== canvasFacade) throw new TypeError('Cartoon rig requires the restricted canvas context.');
+        return draw(ctx, readRigOptions(options));
+      }),
+    });
+  }
+  return Object.freeze(rig);
 }
 
 function drawPhoneProp(context, color, time) {
@@ -1141,34 +1665,122 @@ function drawRevealScene(context, color, time) {
   drawIllustratedPerson(context, 225, 815, 0.72, '#33475A', 1, 24 + Math.sin(time * 1.4) * 8);
 }
 
-function drawFallbackArtwork(context, scene, colors, localTime) {
+function drawFallbackArtwork(context, scene, colors, localTime, progress = 0) {
   const narration = String(scene.narration || scene.narrationSlice || '');
   const text = narration.toLowerCase();
   const accent = colors[2];
-  if (/(?:pause|silence|silent|listen|talk|conversation|khamosh|chup|sannata|baat|suno|खामोश|चुप|सन्नाटा)/iu.test(text)) {
-    drawFacingCharacters(context, accent, localTime);
-  } else if (/(?:neural|pathway|brain|thought|focus|dimaag|dimag|soch|mann|vichaar|vichar|दिमाग|सोच)/iu.test(text)) {
-    drawNeuralPathways(context, accent, localTime);
-  } else if (/(?:balance|scale|fair|decision|faisla|santulan|तुलना|संतुलन)/iu.test(text)) {
-    drawBalanceScales(context, accent, localTime);
-  } else if (/(?:chess|shatranj|pawn)/iu.test(text)) {
-    drawAscendingSteps(context, accent, localTime, true);
-  } else if (/(?:step|stair|seedi|seedhi|progress|rise|success|manzil|kadam|aage|उन्नति|कदम|मंजिल)/iu.test(text)) {
-    drawAscendingSteps(context, accent, localTime);
-  } else if (/(?:trap|locked|lock|cage|jaal|bandhan|escape|nikal|जाल|फँस|फंस|ताला)/iu.test(text)) {
-    drawLockedTrap(context, accent, localTime);
-  } else if (/(?:secret|reveal|truth|key|chaabi|chabi|mask|spotlight|raaz|sach|roshni|rahasya|chhupa|छुपा|सच|रहस्य|राज़|राज)/iu.test(text)) {
-    drawRevealScene(context, accent, localTime);
-  } else if (/(?:phone|mobile|notification|message|screen|मोबाइल|फोन|सूचना)/iu.test(text)) {
-    drawPhoneProp(context, accent, localTime);
-  } else if (/(?:habit|reward|dopamine|grow|growth|aadat|inaam|reward|vikas|badhta|growing)/iu.test(text)) {
-    drawHabitProp(context, accent, localTime);
-  } else if (/(?:time|clock|hour|waqt|samay|ghadi|pal)/iu.test(text)) {
-    drawTimeProp(context, accent, localTime);
-  } else if (/(?:choice|choose|decision|path|trap|loop|raasta|rasta|faisla|jaal|vikalp)/iu.test(text)) {
-    drawChoiceProp(context, accent, localTime);
+  const phone = /(?:phone|mobile|notification|message|screen|मोबाइल|फोन|सूचना)/iu.test(text);
+  const thinking = /(?:thought|focus|brain|dimaag|dimag|soch|mann|vichaar|vichar|दिमाग|सोच)/iu.test(text);
+  const scale = /(?:balance|scale|fair|decision|faisla|santulan|तुलना|संतुलन)/iu.test(text);
+  const chess = /(?:chess|shatranj|pawn|crown|raja|राजा)/iu.test(text);
+  const time = /(?:time|clock|hour|waqt|samay|ghadi|pal|retire)/iu.test(text);
+  const key = /(?:secret|reveal|truth|key|chaabi|chabi|mask|raaz|sach|roshni|rahasya|chhupa|छुपा|सच|रहस्य|राज़|राज|trap|locked|lock|cage|jaal|bandhan|escape|nikal|जाल|फँस|फंस|ताला)/iu.test(text);
+  const crossroads = /(?:choice|choose|path|raasta|rasta|vikalp|decision|faisla)/iu.test(text);
+  const environment = time
+    ? 'clock_tower'
+    : crossroads
+      ? 'crossroads'
+      : thinking
+        ? 'mind_room'
+        : /(?:city|raat|night|shehar|शहर|रात)/iu.test(text)
+          ? 'city_night'
+          : 'studio_spotlight';
+  const prop = phone
+    ? 'glowing_phone'
+    : thinking
+      ? 'thought_cloud'
+      : scale
+        ? 'golden_scale'
+        : chess
+          ? 'chess_crown'
+          : time
+            ? 'hourglass'
+            : key
+              ? 'locked_door_key'
+              : 'spotlight_mirror';
+  const emotion = /(?:win|success|jeet|manzil|confident|safal|जीत|सफल)/iu.test(text)
+    ? 'confident'
+    : /(?:realiz|samajh|seekh|aha|sach|reveal|roshni|samjha|समझ|सीख|सच)/iu.test(text)
+      ? 'realization'
+      : /(?:fear|danger|trap|locked|lock|cage|pressure|darr|khatra|jaal|bandhan|जाल|डर|ताला)/iu.test(text)
+        ? 'tense'
+        : thinking
+          ? 'thinking'
+          : 'neutral';
+  const action = /(?:win|success|jeet|manzil|celebrat|safal|जीत|सफल)/iu.test(text)
+    ? 'celebrating'
+    : scale || crossroads
+      ? 'pointing'
+      : /(?:trap|locked|lock|cage|jaal|bandhan|ताला)/iu.test(text)
+        ? 'shielding'
+      : key || phone
+        ? 'reaching'
+        : thinking
+          ? 'thinking_chin'
+          : /(?:protect|shield|bachao|raksha|सुरक्षा)/iu.test(text)
+            ? 'shielding'
+            : 'idle';
+
+  drawStoryEnvironment(context, {
+    kind: environment,
+    accent,
+    secondary: colors[1],
+    time: localTime,
+  });
+  if (scale || crossroads) {
+    drawCartoonCharacter(context, {
+      x: 190 + Math.sin(localTime * 1.3) * 7,
+      groundY: 858,
+      scale: 0.86,
+      facing: 1,
+      gazeX: 6,
+      emotion,
+      action,
+      accent,
+      time: localTime,
+    });
+    drawStoryProp(context, {
+      kind: prop,
+      x: 478,
+      y: scale ? 637 : 650,
+      scale: scale ? 0.52 : 0.58,
+      accent,
+      time: localTime,
+    });
   } else {
-    drawRevealScene(context, accent, localTime);
+    drawStoryProp(context, {
+      kind: prop,
+      x: 470,
+      y: 625 - progress * 5,
+      scale: 0.52,
+      accent,
+      time: localTime,
+    });
+    drawCartoonCharacter(context, {
+      x: 250 + Math.sin(localTime * 1.1) * 5,
+      groundY: 858,
+      scale: 0.9,
+      facing: 1,
+      gazeX: 6,
+      emotion,
+      action,
+      accent,
+      time: localTime,
+    });
+  }
+  if (/(?:pause|silence|silent|listen|talk|conversation|khamosh|chup|sannata|baat|suno|खामोश|चुप|सन्नाटा)/iu.test(text)) {
+    drawCartoonCharacter(context, {
+      x: 520,
+      groundY: 858,
+      scale: 0.72,
+      facing: -1,
+      gazeX: -4,
+      emotion: 'thinking',
+      action: 'thinking_chin',
+      jacket: '#455365',
+      accent,
+      time: localTime + 0.3,
+    });
   }
 }
 
@@ -1318,7 +1930,7 @@ function renderSceneCanvas(scene, localTime, duration, options = {}) {
     ? executeSceneCode(scene, context, localTime, progress)
     : false;
   if (!renderedGeneratedScene) {
-    drawFallbackArtwork(context, scene, colors, localTime);
+    drawFallbackArtwork(context, scene, colors, localTime, progress);
   }
   context.restore();
   context.restore();

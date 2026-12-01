@@ -14,6 +14,9 @@ import {
   createFallbackPlan,
   createNarrationSegments,
   createVectorSceneFrames,
+  drawCartoonCharacter,
+  drawStoryEnvironment,
+  drawStoryProp,
   normalizeHookText,
   normalizeSceneCode,
   renderVectorSceneFrame,
@@ -135,6 +138,43 @@ test('offline fallback illustrates pause, neural, balance, steps, and trap keywo
   assert.equal(new Set(frames.map((frame) => frame.toString('base64'))).size, narrations.length);
 });
 
+test('cartoon rig draws all supported expressions, gestures, story environments, and props', () => {
+  const canvas = createCanvas(720, 1280);
+  const drawingContext = canvas.getContext('2d');
+  const emotions = ['neutral', 'tense', 'thinking', 'realization', 'confident'];
+  const actions = ['idle', 'pointing', 'thinking_chin', 'shielding', 'celebrating', 'reaching'];
+  const environments = ['studio_spotlight', 'city_night', 'mind_room', 'crossroads', 'clock_tower'];
+  const props = [
+    'glowing_phone', 'thought_cloud', 'golden_scale', 'locked_door_key',
+    'chess_crown', 'hourglass', 'spotlight_mirror',
+  ];
+
+  for (const [index, emotion] of emotions.entries()) {
+    drawCartoonCharacter(drawingContext, {
+      x: 120 + index * 120,
+      groundY: 850,
+      emotion,
+      action: actions[index % actions.length],
+      gazeX: 4,
+      time: index / 2,
+    });
+  }
+  for (const [index, kind] of environments.entries()) {
+    drawStoryEnvironment(drawingContext, { kind, time: index });
+  }
+  for (const [index, kind] of props.entries()) {
+    drawStoryProp(drawingContext, {
+      kind,
+      x: 100 + (index % 4) * 170,
+      y: 440 + Math.floor(index / 4) * 280,
+      scale: 0.35,
+      time: index,
+    });
+  }
+  const pixels = drawingContext.getImageData(0, 0, canvas.width, canvas.height).data;
+  assert.ok(pixels.some((value, index) => index % 4 === 3 && value > 0));
+});
+
 test('scene-code validation requires exact narration, timings, and bounded JavaScript', () => {
   const { script, subtitleBeats } = createStory();
   const generated = createSceneCode(script, subtitleBeats);
@@ -179,6 +219,23 @@ test('custom Canvas code executes in the restricted VM without exposing host fun
   assert.equal(image.width, 540);
   assert.equal(image.height, 960);
   assert.notDeepEqual(customFrame, fallbackFrame);
+});
+
+test('Gemini scenes can call the bounded cartoon rig from the restricted VM', async () => {
+  const { script, subtitleBeats } = createStory();
+  const generated = createSceneCode(script, subtitleBeats);
+  generated[0].code = [
+    "if (rig.drawCartoonCharacter['con' + 'structor'] !== undefined) throw 'host function leaked';",
+    "rig.drawStoryEnvironment(ctx, {kind: 'mind_room', time: t});",
+    "rig.drawStoryProp(ctx, {kind: 'glowing_phone', x: 470, y: 610, scale: 0.55, time: t});",
+    "rig.drawCartoonCharacter(ctx, {x: 250, groundY: 850, emotion: 'realization', action: 'pointing', gazeX: 5, time: t});",
+  ].join('\n');
+  const [scene] = normalizeSceneCode(generated, script, 24, 'dark', subtitleBeats);
+  const frame = renderVectorSceneFrame(scene, 0, 1, 6, 24);
+  const image = await loadImage(frame);
+
+  assert.equal(image.width, 540);
+  assert.equal(image.height, 960);
 });
 
 test('scene transitions crossfade both scenes over the dark backdrop', async () => {
