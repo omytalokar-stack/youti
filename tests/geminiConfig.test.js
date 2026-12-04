@@ -7,14 +7,68 @@ import {
   runGeminiWithFallback,
 } from '../services/geminiApiKeys.js';
 
-test('Gemini key pool includes both primary and secondary API keys', () => {
-  const names = ['GEMINI_API_KEYS', 'GEMINI_API_KEY', 'GEMINI_API_KEY_2'];
+test('Gemini key pool includes five ordered API keys and the configured pool', () => {
+  const names = [
+    'GEMINI_API_KEYS',
+    'GEMINI_API_KEY',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY_4',
+    'GEMINI_API_KEY_5',
+  ];
   const previous = new Map(names.map((name) => [name, process.env[name]]));
   try {
-    delete process.env.GEMINI_API_KEYS;
+    process.env.GEMINI_API_KEYS = ' pool-key, secondary-key ';
     process.env.GEMINI_API_KEY = ' primary-key ';
     process.env.GEMINI_API_KEY_2 = ' secondary-key ';
-    assert.deepEqual(getGeminiApiKeys(), ['primary-key', 'secondary-key']);
+    process.env.GEMINI_API_KEY_3 = ' third-key ';
+    process.env.GEMINI_API_KEY_4 = ' fourth-key ';
+    process.env.GEMINI_API_KEY_5 = ' fifth-key ';
+    assert.deepEqual(getGeminiApiKeys(), [
+      'primary-key',
+      'secondary-key',
+      'third-key',
+      'fourth-key',
+      'fifth-key',
+      'pool-key',
+    ]);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test('Gemini key fallback rotates through all five numbered keys in order', async () => {
+  const names = [
+    'GEMINI_API_KEYS',
+    'GEMINI_API_KEY',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY_4',
+    'GEMINI_API_KEY_5',
+  ];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  const attempts = [];
+  try {
+    delete process.env.GEMINI_API_KEYS;
+    for (const [index, name] of names.slice(1).entries()) {
+      process.env[name] = `key-${index + 1}`;
+    }
+
+    await assert.rejects(
+      runGeminiWithFallback({
+        models: ['gemini-fast'],
+        invoke: async ({ apiKey }) => {
+          attempts.push(apiKey);
+          throw Object.assign(new Error('key unavailable'), { status: 401 });
+        },
+      }),
+      /key unavailable/u,
+    );
+
+    assert.deepEqual(attempts, ['key-1', 'key-2', 'key-3', 'key-4', 'key-5']);
   } finally {
     for (const [name, value] of previous) {
       if (value === undefined) delete process.env[name];

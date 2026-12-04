@@ -27,15 +27,18 @@ export function getGeminiTextModels() {
 
 export function getGeminiApiKeys() {
   const keys = [
-    ...(process.env.GEMINI_API_KEYS ?? '').split(','),
     process.env.GEMINI_API_KEY,
     process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY_3,
+    process.env.GEMINI_API_KEY_4,
+    process.env.GEMINI_API_KEY_5,
+    ...(process.env.GEMINI_API_KEYS ?? '').split(','),
   ]
     .map((key) => key?.trim())
     .filter(Boolean);
   const uniqueKeys = [...new Set(keys)];
   if (uniqueKeys.length === 0) {
-    throw new Error('Set GEMINI_API_KEY, GEMINI_API_KEY_2, or GEMINI_API_KEYS in the backend environment.');
+    throw new Error('Set GEMINI_API_KEY, GEMINI_API_KEY_2 through GEMINI_API_KEY_5, or GEMINI_API_KEYS in the backend environment.');
   }
   return uniqueKeys;
 }
