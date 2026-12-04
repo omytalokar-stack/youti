@@ -612,7 +612,7 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     SCRIPT_MODELS(),
     validateAutomatedShortResponse,
   );
-  return validatedResponse;
+  return { ...validatedResponse, scriptSource: 'gemini' };
 }
 
 function createFallbackMicroBeats(script) {
@@ -646,7 +646,11 @@ export async function generateAutomatedShort(channelMemory, channelContext = {},
       undefined,
       Array.isArray(recentVideos) ? recentVideos : [],
     ));
-    return { ...fallback, subtitleBeats: createFallbackMicroBeats(fallback.script) };
+    return {
+      ...fallback,
+      subtitleBeats: createFallbackMicroBeats(fallback.script),
+      scriptSource: 'offline-fallback',
+    };
   }
 }
 
@@ -664,7 +668,7 @@ export async function generateChatResponse(prompt) {
   return {
     response: response.text,
     model: {
-      'gemini-3.8-flash': 'Gemini 3.8 Flash',
+      'gemini-2.5-flash': 'Gemini 2.5 Flash',
       'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
       'gemini-2.0-flash': 'Gemini 2.0 Flash',
     }[model] ?? model,

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateAutomatedShortResponse } from '../services/geminiService.js';
+import {
+  generateAutomatedShort,
+  validateAutomatedShortResponse,
+} from '../services/geminiService.js';
 
 function createValidResponse() {
   const opening = 'Kya tumne khamoshi ka raaz dekha?';
@@ -40,4 +43,27 @@ test('script validation rejects a missing micro-beat', () => {
   response.text = JSON.stringify(generated);
 
   assert.throws(() => validateAutomatedShortResponse(response), /required video format/);
+});
+
+test('offline script generation identifies its source for the publish response', async () => {
+  const keyNames = [
+    'GEMINI_API_KEY',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY_4',
+    'GEMINI_API_KEY_5',
+    'GEMINI_API_KEYS',
+  ];
+  const previous = new Map(keyNames.map((name) => [name, process.env[name]]));
+  try {
+    for (const name of keyNames) delete process.env[name];
+    const result = await generateAutomatedShort({ save: async () => {} }, {}, []);
+    assert.equal(result.scriptSource, 'offline-fallback');
+    assert.ok(result.script.length > 0);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });

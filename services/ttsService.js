@@ -34,13 +34,25 @@ function providerError(error) {
   });
 }
 
-function shouldFallbackToEdgeTts(error) {
+export function shouldFallbackToEdgeTts(error) {
   for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth += 1) {
     const status = getGeminiErrorStatus(current);
-    if (status === 400 || status === 429) {
+    if ([400, 404, 429, 503, 504].includes(status)) {
       return true;
     }
     if (typeof current.message === 'string' && /quota.{0,40}exceed|exceed.{0,40}quota|resource[_ ]exhausted/i.test(current.message)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isEarlyEdgeTtsStreamClose(error) {
+  for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth += 1) {
+    if (
+      typeof current.message === 'string'
+      && /stream closed before|premature close|err_stream_premature_close|audio is likely truncated/i.test(current.message)
+    ) {
       return true;
     }
   }
@@ -63,6 +75,20 @@ async function generateEdgeTtsVoiceover(spokenText, outputPath) {
     throw error;
   } finally {
     edgeTts.close();
+  }
+}
+
+export async function generateEdgeTtsVoiceoverWithRetry(
+  spokenText,
+  outputPath,
+  generate = generateEdgeTtsVoiceover,
+) {
+  try {
+    return await generate(spokenText, outputPath);
+  } catch (error) {
+    if (!isEarlyEdgeTtsStreamClose(error)) throw error;
+    console.warn('[tts] Edge TTS stream closed early; retrying voiceover once.');
+    return generate(spokenText, outputPath);
   }
 }
 
@@ -111,7 +137,7 @@ export async function generateVoiceover(text, outputPath) {
           apiKey,
           httpOptions: {
             apiVersion: 'v1beta',
-            timeout: 30000,
+            timeout: 10000,
             retryOptions: { attempts: 1 },
           },
         });
@@ -121,6 +147,7 @@ export async function generateVoiceover(text, outputPath) {
           process.env.GEMINI_TTS_VOICE || 'Puck',
         ));
       },
+      maxRetries: 0,
     }));
   } catch (error) {
     if (!shouldFallbackToEdgeTts(error)) {
@@ -130,7 +157,7 @@ export async function generateVoiceover(text, outputPath) {
     await mkdir(TEMP_DIRECTORY, { recursive: true });
     await mkdir(path.dirname(outputPath), { recursive: true });
     try {
-      return await generateEdgeTtsVoiceover(spokenText, outputPath);
+      return await generateEdgeTtsVoiceoverWithRetry(spokenText, outputPath);
     } catch (fallbackError) {
       throw new AggregateError(
         [error, fallbackError],

@@ -9,6 +9,7 @@ const API_ORIGIN = configuredApiUrl
     ? configuredApiUrl.slice(0, -4)
     : configuredApiUrl
   : '';
+const API_REQUEST_TIMEOUT_MS = 180_000;
 
 export function apiResourceUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
@@ -16,24 +17,76 @@ export function apiResourceUrl(path: string): string {
 }
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
-      headers: {
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...options.headers,
-      },
-    });
-  } catch (error) {
-    throw new Error('Cannot reach the Dimag backend. Check that the server is running and try again.', {
-      cause: error,
-    });
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, API_REQUEST_TIMEOUT_MS);
+  const externalSignal = options.signal;
+  const forwardAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal?.aborted) {
+    forwardAbort();
+  } else {
+    externalSignal?.addEventListener('abort', forwardAbort, { once: true });
   }
 
-  const result = await response.json().catch(() => ({})) as { error?: string } & T;
-  if (!response.ok) {
-    throw new Error(result.error || `Backend request failed (${response.status}).`);
+  try {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        signal: controller.signal,
+        headers: {
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...options.headers,
+        },
+      });
+    } catch (error) {
+      if (timedOut) {
+        throw new Error('Backend request timed out after 180 seconds. Check Render logs before retrying.', {
+          cause: error,
+        });
+      }
+      if (externalSignal?.aborted) {
+        throw new Error('Backend request was cancelled before it completed.', { cause: error });
+      }
+      throw new Error('Cannot reach the Dimag backend. Check the server connection and try again.', {
+        cause: error,
+      });
+    }
+
+    let body: string;
+    try {
+      body = await response.text();
+    } catch (error) {
+      if (timedOut) {
+        throw new Error('Backend request timed out after 180 seconds. Check Render logs before retrying.', {
+          cause: error,
+        });
+      }
+      throw new Error(`Could not read the backend response (HTTP ${response.status}).`, { cause: error });
+    }
+
+    let result: { error?: string } & T;
+    try {
+      result = (body ? JSON.parse(body) : {}) as { error?: string } & T;
+    } catch (error) {
+      if (!response.ok) {
+        result = { error: body.slice(0, 1000) } as { error?: string } & T;
+      } else {
+        throw new Error(`Backend returned an invalid response (HTTP ${response.status}).`, { cause: error });
+      }
+    }
+    if (!response.ok) {
+      const message = typeof result.error === 'string' && result.error.trim()
+        ? result.error.trim()
+        : 'No error details were returned.';
+      throw new Error(`Backend request failed (HTTP ${response.status}): ${message}`);
+    }
+    return result;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', forwardAbort);
   }
-  return result;
 }

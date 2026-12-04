@@ -2395,6 +2395,9 @@ export async function createCinematicVisuals({
     subtitleBeats,
     sceneSeed,
   );
+  let visualMode = scenePlan
+    ? (sceneCode ? 'provided-scene-code' : 'gemini-canvas')
+    : null;
   if (!scenePlan && typeof generateSceneCode === 'function') {
     try {
       const candidate = await generateSceneCode({
@@ -2413,6 +2416,7 @@ export async function createCinematicVisuals({
         subtitleBeats,
         sceneSeed,
       );
+      if (scenePlan) visualMode = 'gemini-canvas';
     } catch (error) {
       console.warn(
         `[visuals] Gemini cinematic scene generation failed; using narration fallback: ${error.message}`,
@@ -2422,6 +2426,7 @@ export async function createCinematicVisuals({
 
   if (!scenePlan) {
     scenePlan = createFallbackPlan(script, durationSeconds, visualMood, subtitleBeats, sceneSeed);
+    visualMode = 'offline-keyword-fallback';
   }
   const scenes = await createVectorStoryFrames({
     segments: scenePlan,
@@ -2435,6 +2440,7 @@ export async function createCinematicVisuals({
     scenes,
     captions: { cues: splitCaptionBeats(subtitleBeats) },
     generatedSceneCode: scenePlan,
+    visualMode,
     renderDurationMs: Date.now() - startedAt,
   };
 }

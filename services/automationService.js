@@ -147,6 +147,9 @@ export async function publishAutomatedShort(channelId) {
       url: uploaded.url,
       privacyStatus: uploaded.privacyStatus,
       durationSeconds: rendered.durationSeconds,
+      script: generated.script,
+      scriptSource: generated.scriptSource,
+      visualMode: rendered.visualMode,
       uploadedAt: memory.lastAutonomousRun.toISOString(),
       ...(learningWarning ? { learningWarning } : {}),
     };

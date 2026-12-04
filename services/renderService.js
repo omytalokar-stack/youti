@@ -594,19 +594,13 @@ export async function renderShort({
       listFiles(SFX_DIRECTORY, audioExtensions),
       listFiles(AUDIO_DIRECTORY, audioExtensions),
     ]);
-    const generatedSceneCode = sceneCode ?? await generateSceneCodeWithFallback({
-      script,
-      durationSeconds: voiceDurationSeconds,
-      subtitleBeats: fittedSubtitleBeats,
-      visualMood,
-      sceneSeed,
-    });
     const visuals = await createCinematicVisuals({
       script,
       durationSeconds: voiceDurationSeconds,
       subtitleBeats: fittedSubtitleBeats,
       visualMood,
-      sceneCode: generatedSceneCode,
+      sceneCode,
+      ...(sceneCode ? {} : { generateSceneCode: generateCinematicSceneCode }),
       sceneSeed,
       workDirectory: visualWorkDirectory,
       hookText: splitHookLines(hook?.trim() || fittedSubtitleBeats[0].text),
@@ -731,7 +725,7 @@ export async function renderShort({
         `Rendered video duration (${durationSeconds.toFixed(2)}s) differs from voiceover duration (${voiceDurationSeconds.toFixed(2)}s) by more than 0.3 seconds.`,
       );
     }
-    return { outputPath, durationSeconds };
+    return { outputPath, durationSeconds, visualMode: visuals.visualMode };
   } finally {
     await Promise.all([
       rm(visualWorkDirectory, { recursive: true, force: true }),

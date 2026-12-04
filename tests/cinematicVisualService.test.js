@@ -353,6 +353,7 @@ test('24-second offline story renders one captioned sequence within the frame an
 
     assert.equal(visuals.scenes.length, 1);
     assert.equal(visuals.generatedSceneCode.length, 4);
+    assert.equal(visuals.visualMode, 'offline-keyword-fallback');
     assert.equal(visuals.scenes.every(({ overlaysBaked }) => overlaysBaked), true);
     assert.ok(visuals.scenes.every(({ frameRate }) => frameRate === CINEMATIC_FRAME_RATE));
     assert.deepEqual(visuals.scenes.map(({ frameCount }) => frameCount), [192]);

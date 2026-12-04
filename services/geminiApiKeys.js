@@ -8,9 +8,8 @@ const RETRYABLE_CODES = new Set([
   'UNAVAILABLE',
 ]);
 const KEY_FAILURE_STATUSES = new Set([401, 403, 429]);
-// Gemini 2.5 Flash is deprecated; use the current stable Flash models.
 const DEFAULT_TEXT_MODELS = Object.freeze([
-  'gemini-3.8-flash',
+  'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
 ]);
 const DEPRECATED_GEMINI_3_CONFIG_KEYS = new Set([

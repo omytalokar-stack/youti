@@ -151,7 +151,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ) => {
     const id = crypto.randomUUID();
     setToasts((current) => [...current, { id, title, message, type, action }]);
-    window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 5000);
+    window.setTimeout(
+      () => setToasts((current) => current.filter((toast) => toast.id !== id)),
+      type === 'error' ? 30_000 : 5000,
+    );
   }, []);
 
   const installApp = useCallback(async () => {
@@ -421,13 +424,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const isPublic = result.privacyStatus === 'public';
       addToast(
         isPublic ? 'Short published publicly' : 'Private draft created',
-        result.learningWarning ? `${result.title}. ${result.learningWarning}` : result.title,
+        [
+          result.title,
+          result.scriptSource ? `Script: ${result.scriptSource}` : '',
+          result.visualMode ? `Visuals: ${result.visualMode}` : '',
+          result.learningWarning ?? '',
+        ].filter(Boolean).join(' · '),
         'success',
         { label: isPublic ? 'Watch on YouTube' : 'Review private draft', href: result.url },
       );
       await Promise.all([refreshStats(), refreshChannels()]);
     } catch (error) {
-      addToast('Short publishing failed', error instanceof Error ? error.message : 'Video generation or upload failed.', 'error');
+      const message = error instanceof Error ? error.message : 'Video generation or upload failed.';
+      addToast(
+        'Short publishing failed',
+        `${message} Check Render logs before retrying.`,
+        'error',
+      );
     } finally {
       setIsPipelineRunning(false);
     }

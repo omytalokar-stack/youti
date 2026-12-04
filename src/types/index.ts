@@ -61,6 +61,9 @@ export interface PublishedShort {
   privacyStatus: PublishPrivacy;
   durationSeconds: number;
   uploadedAt: string;
+  script?: string;
+  scriptSource?: 'gemini' | 'offline-fallback';
+  visualMode?: 'gemini-canvas' | 'offline-keyword-fallback' | 'provided-scene-code';
   learningWarning?: string;
 }
 

@@ -83,7 +83,7 @@ test('Gemini text models use the primary cascade and support an environment over
   try {
     delete process.env.GEMINI_TEXT_MODELS;
     assert.deepEqual(getGeminiTextModels(), [
-      'gemini-3.8-flash',
+      'gemini-2.5-flash',
       'gemini-3.5-flash-lite',
     ]);
 
@@ -98,7 +98,7 @@ test('Gemini text models use the primary cascade and support an environment over
 test('Gemini retries transient 503/504 failures across every configured model and key', async () => {
   for (const status of [503, 504]) {
     const attempts = [];
-    const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+    const models = ['gemini-2.5-flash', 'gemini-3.5-flash-lite'];
     const apiKeys = ['key-one', 'key-two', 'key-three', 'key-four', 'key-five'];
     await assert.rejects(
       runGeminiWithFallback({
@@ -186,7 +186,7 @@ test('Gemini request configuration omits null and undefined values at every dept
   assert.equal(removeUndefinedConfigValues(null), undefined);
 });
 
-test('Gemini 3 generation config omits deprecated sampling parameters', () => {
+test('Gemini 3.5 generation config omits deprecated sampling parameters', () => {
   assert.deepEqual(
     normalizeGeminiGenerationConfig({
       temperature: 0.6,
@@ -195,7 +195,7 @@ test('Gemini 3 generation config omits deprecated sampling parameters', () => {
       candidateCount: 2,
       maxOutputTokens: 4096,
       responseMimeType: 'application/json',
-    }, 'gemini-3.8-flash'),
+    }, 'gemini-3.5-flash-lite'),
     {
       maxOutputTokens: 4096,
       responseMimeType: 'application/json',
