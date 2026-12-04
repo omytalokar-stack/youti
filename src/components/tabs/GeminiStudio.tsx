@@ -54,7 +54,7 @@ export const GeminiStudio: React.FC = () => {
       <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 dark:border-[#282a2c] sm:gap-3 sm:px-4 md:px-8">
         <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="w-4 h-4 text-indigo-500" /> Gemini Studio</div>
         <div className="flex items-center gap-2">
-          <span className="hidden text-xs text-slate-500 lg:inline">Gemini 2.5 Flash · 2.5 Flash-Lite fallback</span>
+          <span className="hidden text-xs text-slate-500 lg:inline">Gemini 2.5 Flash · 3.5 Flash-Lite fallback</span>
           <button onClick={clearChat} className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-2 text-xs dark:bg-[#282a2c] sm:px-2.5"><Trash2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">Clear</span></button>
         </div>
       </header>
