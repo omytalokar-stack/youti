@@ -82,9 +82,8 @@ test('Gemini text models use the primary cascade and support an environment over
   try {
     delete process.env.GEMINI_TEXT_MODELS;
     assert.deepEqual(getGeminiTextModels(), [
-      'gemini-3.8-flash',
-      'gemini-3.5-flash',
-      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
     ]);
 
     process.env.GEMINI_TEXT_MODELS = 'custom-fast, custom-safe,custom-fast';
@@ -98,8 +97,8 @@ test('Gemini text models use the primary cascade and support an environment over
 test('Gemini retries transient 503/504 failures across every configured model and key', async () => {
   for (const status of [503, 504]) {
     const attempts = [];
-    const models = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
-    const apiKeys = ['key-one', 'key-two'];
+    const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+    const apiKeys = ['key-one', 'key-two', 'key-three', 'key-four', 'key-five'];
     await assert.rejects(
       runGeminiWithFallback({
         models,

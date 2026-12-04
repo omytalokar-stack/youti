@@ -13,7 +13,8 @@ const OUTPUT_HEIGHT = 960;
 const FPS = 8;
 const MAX_TEMP_FRAME_BYTES = 2_800_000;
 const MAX_STORY_FRAMES = 288;
-const FRAME_QUALITY = 12;
+const FRAME_QUALITY = 10;
+const FRAME_FALLBACK_QUALITIES = [8, 6];
 const SCENE_TRANSITION_SECONDS = 0.5;
 const SCENE_TRANSITION_BACKDROP = '#071019';
 const SCENE_EXECUTION_TIMEOUT_MS = 350;
@@ -743,7 +744,7 @@ function rigGlow(ctx, x, y, radius, color, alpha = 0.3) {
 
 export function drawCartoonCharacter(ctx, options = {}) {
   const opts = readRigOptions(options);
-  const scale = clamp(safeNumber(opts.scale, 1), 0.45, 1.25);
+  const scale = clamp(safeNumber(opts.scale, 1), 0.45, 1.75);
   const facing = opts.facing === -1 ? -1 : 1;
   const minX = SAFE_ZONE.x + (facing === 1 ? 75 : 140) * scale;
   const maxX = SAFE_ZONE.x + SAFE_ZONE.width - (facing === 1 ? 140 : 75) * scale;
@@ -1672,15 +1673,6 @@ const FALLBACK_ENVIRONMENTS = [
   'clock_tower',
   'city_night',
 ];
-const FALLBACK_PROPS = [
-  'glowing_phone',
-  'thought_cloud',
-  'golden_scale',
-  'locked_door_key',
-  'chess_crown',
-  'hourglass',
-  'spotlight_mirror',
-];
 const FALLBACK_ACTIONS = [
   'pointing',
   'thinking_chin',
@@ -1689,11 +1681,84 @@ const FALLBACK_ACTIONS = [
   'reaching',
 ];
 const FALLBACK_FRAMINGS = [
-  { name: 'wide', characterX: 205, groundY: 858, characterScale: 0.78, propX: 482, propY: 635, propScale: 0.5 },
-  { name: 'left_medium', characterX: 165, groundY: 858, characterScale: 0.92, propX: 485, propY: 620, propScale: 0.53 },
-  { name: 'right_close', characterX: 222, groundY: 865, characterScale: 1.08, propX: 470, propY: 620, propScale: 0.46 },
-  { name: 'low_angle', characterX: 170, groundY: 890, characterScale: 0.94, propX: 478, propY: 575, propScale: 0.5 },
-  { name: 'high_angle', characterX: 215, groundY: 830, characterScale: 0.84, propX: 475, propY: 540, propScale: 0.58 },
+  { name: 'close_up_portrait', characterX: 350, groundY: 925, characterScale: 1.62, facing: 1, propX: 485, propY: 620, propScale: 0.85 },
+  {
+    name: 'two_character_interaction',
+    characterX: 225,
+    groundY: 925,
+    characterScale: 1.5,
+    facing: 1,
+    secondCharacterX: 520,
+    secondGroundY: 900,
+    secondCharacterScale: 1.18,
+    propX: 380,
+    propY: 640,
+    propScale: 0.88,
+  },
+  {
+    name: 'over_the_shoulder_spotlight',
+    characterX: 250,
+    groundY: 925,
+    characterScale: 1.5,
+    facing: 1,
+    secondCharacterX: 575,
+    secondGroundY: 900,
+    secondCharacterScale: 1.12,
+    propX: 455,
+    propY: 610,
+    propScale: 0.82,
+  },
+  { name: 'dramatic_zoomed_prop', characterX: 220, groundY: 925, characterScale: 1.5, facing: 1, propX: 490, propY: 600, propScale: 0.9 },
+];
+const FALLBACK_SEMANTICS = [
+  {
+    name: 'phone_ping',
+    pattern: /(?:phone|mobile|ping|notification|message|screen|call|फोन|मोबाइल|सूचना|घंटी)/iu,
+    environment: 'mind_room',
+    prop: 'glowing_phone',
+    action: 'reaching',
+    emotion: 'realization',
+  },
+  {
+    name: 'mistake_bias_mirror',
+    pattern: /(?:galti|galat|mistake|bias|mirror|aaina|ayna|भूल|गलती|गलत|पक्षपात|आईना|आइना)/iu,
+    environment: 'studio_spotlight',
+    prop: 'spotlight_mirror',
+    action: 'thinking_chin',
+    emotion: 'tense',
+  },
+  {
+    name: 'choice_scale',
+    pattern: /(?:choice|choose|option|scale|balance|faisla|chun|raasta|rasta|vikalp|santulan|तराजू|फैसला|चुनाव)/iu,
+    environment: 'crossroads',
+    prop: 'golden_scale',
+    action: 'pointing',
+    emotion: 'thinking',
+  },
+  {
+    name: 'habit_step',
+    pattern: /(?:habit|aadat|routine|step|kadam|seedhi|repeat|आदत|कदम|सीढ़ी)/iu,
+    environment: 'crossroads',
+    prop: null,
+    action: 'reaching',
+    emotion: 'confident',
+  },
+  {
+    name: 'time_waqt',
+    pattern: /(?:time|waqt|samay|clock|ghadi|hour|deadline|समय|वक्त|घड़ी)/iu,
+    environment: 'clock_tower',
+    prop: 'hourglass',
+    action: 'shielding',
+    emotion: 'tense',
+  },
+  {
+    name: 'focus_blind_spot',
+    pattern: /(?:focus|blind|spot|dhyan|nazar|saamne|samne|chhupa|छुपा|ध्यान|नज़र|सामने)/iu,
+    environment: 'studio_spotlight',
+    prop: null,
+    action: 'shielding',
+    emotion: 'realization',
+  },
 ];
 
 export function buildKeywordScenePlan(scene, sceneSeed = '', beatIndex = 0) {
@@ -1702,6 +1767,7 @@ export function buildKeywordScenePlan(scene, sceneSeed = '', beatIndex = 0) {
   const seed = String(sceneSeed || 'dimag-cinematic');
   const index = Math.max(0, Math.floor(safeNumber(beatIndex)));
   const cycle = (items, salt) => items[(hashString(`${seed}:${salt}`) + index) % items.length];
+  const semantic = FALLBACK_SEMANTICS.find(({ pattern }) => pattern.test(text));
   const thinking = /(?:thought|focus|brain|dimaag|dimag|soch|mann|vichaar|vichar|दिमाग|सोच)/iu.test(text);
   const emotion = /(?:win|success|jeet|manzil|confident|safal|जीत|सफल)/iu.test(text)
     ? 'confident'
@@ -1713,12 +1779,114 @@ export function buildKeywordScenePlan(scene, sceneSeed = '', beatIndex = 0) {
           ? 'thinking'
           : 'neutral';
   return {
-    environment: cycle(FALLBACK_ENVIRONMENTS, 'environment'),
-    prop: cycle(FALLBACK_PROPS, 'prop'),
-    action: cycle(FALLBACK_ACTIONS, 'action'),
+    semantic: semantic?.name ?? 'general_story',
+    environment: semantic?.environment ?? cycle(FALLBACK_ENVIRONMENTS, 'environment'),
+    prop: semantic ? semantic.prop : null,
+    action: semantic?.action ?? cycle(FALLBACK_ACTIONS, 'action'),
     framing: cycle(FALLBACK_FRAMINGS, 'framing'),
-    emotion,
+    emotion: semantic?.emotion ?? emotion,
   };
+}
+
+function drawFallbackStageCue(context, plan, framing, localTime, accent) {
+  context.save();
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  if (plan.semantic === 'focus_blind_spot') {
+    const beam = context.createLinearGradient(360, 250, 360, 900);
+    beam.addColorStop(0, rgba(accent, 0.3));
+    beam.addColorStop(1, rgba(accent, 0.015));
+    context.fillStyle = beam;
+    context.beginPath();
+    context.moveTo(300, 250);
+    context.lineTo(610, 900);
+    context.lineTo(115, 900);
+    context.closePath();
+    context.fill();
+    const blindSpot = context.createRadialGradient(545, 550, 12, 545, 550, 150);
+    blindSpot.addColorStop(0, 'rgba(2, 8, 15, 0.72)');
+    blindSpot.addColorStop(1, 'rgba(2, 8, 15, 0)');
+    context.fillStyle = blindSpot;
+    context.beginPath();
+    context.arc(545, 550, 150, 0, Math.PI * 2);
+    context.fill();
+  } else if (plan.semantic === 'phone_ping') {
+    context.strokeStyle = rgba(accent, 0.74);
+    context.lineWidth = 9;
+    for (let ring = 0; ring < 3; ring += 1) {
+      const radius = 110 + ring * 48 + Math.sin(localTime * 5 + ring) * 8;
+      context.globalAlpha = 0.8 - ring * 0.2;
+      context.beginPath();
+      context.arc(framing.propX, framing.propY, radius, -0.75, 0.75);
+      context.stroke();
+      context.beginPath();
+      context.arc(framing.propX, framing.propY, radius, Math.PI - 0.75, Math.PI + 0.75);
+      context.stroke();
+    }
+  } else if (plan.semantic === 'mistake_bias_mirror') {
+    context.strokeStyle = rgba(accent, 0.6);
+    context.lineWidth = 13;
+    context.beginPath();
+    context.roundRect(framing.propX - 115, framing.propY - 185, 230, 370, 82);
+    context.stroke();
+    context.fillStyle = rgba(accent, 0.1);
+    context.beginPath();
+    context.ellipse(framing.propX, framing.propY, 92, 150, 0, 0, Math.PI * 2);
+    context.fill();
+  } else if (plan.semantic === 'choice_scale') {
+    context.strokeStyle = rgba(accent, 0.62);
+    context.lineWidth = 17;
+    context.beginPath();
+    context.moveTo(360, 890);
+    context.lineTo(360, 790);
+    context.lineTo(200, 650);
+    context.moveTo(360, 790);
+    context.lineTo(530, 630);
+    context.stroke();
+    for (const [x, y] of [[200, 650], [530, 630]]) {
+      context.beginPath();
+      context.moveTo(x, y);
+      context.lineTo(x + (x < 360 ? 42 : -42), y - 4);
+      context.moveTo(x, y);
+      context.lineTo(x + (x < 360 ? 20 : -20), y - 38);
+      context.stroke();
+    }
+  } else if (plan.semantic === 'habit_step') {
+    context.fillStyle = rgba(accent, 0.36);
+    context.strokeStyle = rgba(accent, 0.74);
+    context.lineWidth = 8;
+    for (let step = 0; step < 5; step += 1) {
+      const x = 340 + step * 52;
+      const y = 880 - step * 62;
+      context.beginPath();
+      context.roundRect(x, y, 122, 78, 10);
+      context.fill();
+      context.stroke();
+    }
+  } else if (plan.semantic === 'time_waqt') {
+    context.strokeStyle = rgba(accent, 0.54);
+    context.lineWidth = 10;
+    context.beginPath();
+    context.arc(framing.propX, framing.propY, 205, 0, Math.PI * 2);
+    context.stroke();
+    for (let tick = 0; tick < 12; tick += 1) {
+      const angle = (tick / 12) * Math.PI * 2;
+      const innerX = framing.propX + Math.cos(angle) * 180;
+      const innerY = framing.propY + Math.sin(angle) * 180;
+      const outerX = framing.propX + Math.cos(angle) * 205;
+      const outerY = framing.propY + Math.sin(angle) * 205;
+      context.beginPath();
+      context.moveTo(innerX, innerY);
+      context.lineTo(outerX, outerY);
+      context.stroke();
+    }
+  } else {
+    context.fillStyle = rgba(accent, 0.24);
+    context.beginPath();
+    context.ellipse(360, 900, 290, 42 + Math.sin(localTime * 2) * 6, 0, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
 }
 
 function drawFallbackArtwork(context, scene, colors, localTime, progress = 0, sceneSeed = '', beatIndex = 0) {
@@ -1733,30 +1901,61 @@ function drawFallbackArtwork(context, scene, colors, localTime, progress = 0, sc
     secondary: colors[1],
     time: localTime,
   });
-  drawStoryProp(context, {
-    kind: plan.prop,
-    x: framing.propX,
-    y: framing.propY - progress * 5,
-    scale: framing.propScale,
-    accent,
-    time: localTime,
-  });
+  drawFallbackStageCue(context, plan, framing, localTime, accent);
+  if (plan.prop) {
+    drawStoryProp(context, {
+      kind: plan.prop,
+      x: framing.propX,
+      y: framing.propY - progress * 10,
+      scale: framing.propScale,
+      accent,
+      time: localTime,
+    });
+  }
+  if (framing.secondCharacterX) {
+    drawCartoonCharacter(context, {
+      x: framing.secondCharacterX,
+      groundY: framing.secondGroundY,
+      scale: framing.secondCharacterScale,
+      facing: -1,
+      gazeX: -5,
+      emotion: plan.semantic === 'mistake_bias_mirror' ? 'tense' : 'thinking',
+      action: plan.semantic === 'phone_ping' ? 'reaching' : 'shielding',
+      jacket: plan.semantic === 'mistake_bias_mirror' ? '#69506D' : '#26394D',
+      accent,
+      time: localTime + 0.3,
+    });
+  } else if (plan.semantic === 'mistake_bias_mirror') {
+    drawCartoonCharacter(context, {
+      x: 555,
+      groundY: 900,
+      scale: 1.12,
+      facing: -1,
+      gazeX: -5,
+      emotion: 'tense',
+      action: 'thinking_chin',
+      jacket: '#69506D',
+      accent,
+      time: localTime + 0.3,
+    });
+  }
+  const stepProgress = plan.semantic === 'habit_step' ? progress * 65 : 0;
   drawCartoonCharacter(context, {
-    x: framing.characterX + Math.sin(localTime * 1.1) * 5,
-    groundY: framing.groundY,
+    x: framing.characterX + Math.sin(localTime * 1.1) * 5 + stepProgress,
+    groundY: framing.groundY - stepProgress,
     scale: framing.characterScale,
-    facing: 1,
+    facing: framing.facing,
     gazeX: 6,
     emotion: plan.emotion,
     action: plan.action,
     accent,
     time: localTime,
   });
-  if (/(?:pause|silence|silent|listen|talk|conversation|khamosh|chup|sannata|baat|suno|खामोश|चुप|सन्नाटा)/iu.test(text)) {
+  if (!framing.secondCharacterX && /(?:pause|silence|silent|listen|talk|conversation|khamosh|chup|sannata|baat|suno|खामोश|चुप|सन्नाटा)/iu.test(text)) {
     drawCartoonCharacter(context, {
       x: 520,
       groundY: 858,
-      scale: 0.72,
+      scale: 1.08,
       facing: -1,
       gazeX: -4,
       emotion: 'thinking',
@@ -1979,7 +2178,7 @@ export function renderVectorSceneFrame(
   );
   return canvas.toBuffer(
     'image/jpeg',
-    Math.max(10, Math.min(90, Math.round(safeNumber(quality, FRAME_QUALITY)))),
+    Math.max(6, Math.min(90, Math.round(safeNumber(quality, FRAME_QUALITY)))),
   );
 }
 
@@ -2109,13 +2308,14 @@ async function createVectorStoryFrames({
         FRAME_QUALITY,
         overlays,
       );
-      if (totalBytes + frame.length >= MAX_TEMP_FRAME_BYTES) {
+      for (const quality of FRAME_FALLBACK_QUALITIES) {
+        if (totalBytes + frame.length < MAX_TEMP_FRAME_BYTES) break;
         frame = renderVectorSceneFrame(
           scene,
           sceneIndex,
           localTime,
           scene.end - scene.start,
-          10,
+          quality,
           overlays,
         );
       }

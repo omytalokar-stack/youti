@@ -211,7 +211,7 @@ async function generateContent(contents, config, models, validateResponse) {
         const client = new GoogleGenAI({
           apiKey,
           httpOptions: {
-            timeout: 25000,
+            timeout: 35000,
             retryOptions: { attempts: 1 },
           },
         });
@@ -673,7 +673,7 @@ export async function generateChatResponse(prompt) {
     response: response.text,
     model: {
       'gemini-2.5-flash': 'Gemini 2.5 Flash',
-      'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+      'gemini-2.5-flash-lite': 'Gemini 2.5 Flash-Lite',
       'gemini-2.0-flash': 'Gemini 2.0 Flash',
     }[model] ?? model,
   };

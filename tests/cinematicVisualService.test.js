@@ -176,29 +176,44 @@ test('cartoon rig draws all supported expressions, gestures, story environments,
   assert.ok(pixels.some((value, index) => index % 4 === 3 && value > 0));
 });
 
-test('offline keyword scene plans rotate environments, framings, poses, and props per beat', () => {
-  const narration = 'Raat ke shehar mein waqt ka sach aur faisla saamne aata hai.';
+test('offline scene plans map Hindi and Hinglish keywords to full-stage acting', () => {
+  const narrations = [
+    'Focus mein chhupa blind spot ab saamne aata hai.',
+    'Phone ping par uski nazar screen par gayi.',
+    'Galti aur bias mirror mein dikhte hain.',
+    'Choice ka scale sach dikhata hai.',
+    'Aadat har step se mazboot hoti hai.',
+    'Waqt har faisle ko badalta hai.',
+  ];
   const sceneSeed = 'offline-fallback-video-one';
-  const plans = Array.from({ length: 8 }, (_, beatIndex) => (
+  const plans = narrations.map((narration, beatIndex) => (
     buildKeywordScenePlan({ narration }, sceneSeed, beatIndex)
   ));
-  const environments = plans.map(({ environment }) => environment);
   const framings = plans.map(({ framing }) => framing.name);
-  const actions = plans.map(({ action }) => action);
-  const props = plans.map(({ prop }) => prop);
-
-  assert.equal(new Set(environments).size, 5);
-  assert.equal(new Set(framings).size, 5);
-  assert.equal(new Set(actions).size, 5);
-  assert.equal(new Set(props).size, 7);
+  assert.deepEqual(plans.map(({ semantic }) => semantic), [
+    'focus_blind_spot',
+    'phone_ping',
+    'mistake_bias_mirror',
+    'choice_scale',
+    'habit_step',
+    'time_waqt',
+  ]);
+  assert.deepEqual(plans.map(({ prop }) => prop), [
+    null,
+    'glowing_phone',
+    'spotlight_mirror',
+    'golden_scale',
+    null,
+    'hourglass',
+  ]);
+  assert.ok(plans.every(({ framing }) => framing.characterScale >= 1.45));
+  assert.equal(new Set(framings).size, 4);
   for (let index = 1; index < plans.length; index += 1) {
-    assert.notEqual(environments[index], environments[index - 1]);
     assert.notEqual(framings[index], framings[index - 1]);
-    assert.notEqual(actions[index], actions[index - 1]);
   }
-  assert.notDeepEqual(
-    buildKeywordScenePlan({ narration }, 'offline-fallback-video-two', 0),
-    plans[0],
+  assert.notEqual(
+    buildKeywordScenePlan({ narration: narrations[0] }, 'offline-fallback-video-two', 0).framing.name,
+    plans[0].framing.name,
   );
 });
 

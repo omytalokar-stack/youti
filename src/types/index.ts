@@ -77,7 +77,7 @@ export interface ChatMessage {
   sender: 'user' | 'gemini';
   text: string;
   timestamp: string;
-  modelUsed?: 'Gemini 3.8 Flash' | 'Gemini 3.1 Flash-Lite';
+  modelUsed?: string;
   liked?: boolean;
   disliked?: boolean;
 }
