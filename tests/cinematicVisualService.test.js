@@ -9,6 +9,7 @@ import {
   CINEMATIC_FRAME_HEIGHT,
   CINEMATIC_FRAME_RATE,
   CINEMATIC_FRAME_WIDTH,
+  buildKeywordScenePlan,
   createAssSubtitleContent,
   createCinematicVisuals,
   createFallbackPlan,
@@ -130,10 +131,10 @@ test('offline fallback illustrates pause, neural, balance, steps, and trap keywo
     'Spotlight mein chhupa key aur mask sach dikhate hain.',
     'Chess ki seedhiyan manzil tak le jaati hain.',
   ];
-  const frames = narrations.map((narration) => renderVectorSceneFrame({
+  const frames = narrations.map((narration, index) => renderVectorSceneFrame({
     narration,
     backdrop: { colors },
-  }, 0, 1, 6, 18));
+  }, index, 1, 6, 18, { sceneSeed: 'offline-keyword-test' }));
 
   assert.equal(new Set(frames.map((frame) => frame.toString('base64'))).size, narrations.length);
 });
@@ -173,6 +174,32 @@ test('cartoon rig draws all supported expressions, gestures, story environments,
   }
   const pixels = drawingContext.getImageData(0, 0, canvas.width, canvas.height).data;
   assert.ok(pixels.some((value, index) => index % 4 === 3 && value > 0));
+});
+
+test('offline keyword scene plans rotate environments, framings, poses, and props per beat', () => {
+  const narration = 'Raat ke shehar mein waqt ka sach aur faisla saamne aata hai.';
+  const sceneSeed = 'offline-fallback-video-one';
+  const plans = Array.from({ length: 8 }, (_, beatIndex) => (
+    buildKeywordScenePlan({ narration }, sceneSeed, beatIndex)
+  ));
+  const environments = plans.map(({ environment }) => environment);
+  const framings = plans.map(({ framing }) => framing.name);
+  const actions = plans.map(({ action }) => action);
+  const props = plans.map(({ prop }) => prop);
+
+  assert.equal(new Set(environments).size, 5);
+  assert.equal(new Set(framings).size, 5);
+  assert.equal(new Set(actions).size, 5);
+  assert.equal(new Set(props).size, 7);
+  for (let index = 1; index < plans.length; index += 1) {
+    assert.notEqual(environments[index], environments[index - 1]);
+    assert.notEqual(framings[index], framings[index - 1]);
+    assert.notEqual(actions[index], actions[index - 1]);
+  }
+  assert.notDeepEqual(
+    buildKeywordScenePlan({ narration }, 'offline-fallback-video-two', 0),
+    plans[0],
+  );
 });
 
 test('scene-code validation requires exact narration, timings, and bounded JavaScript', () => {

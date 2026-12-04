@@ -1665,39 +1665,44 @@ function drawRevealScene(context, color, time) {
   drawIllustratedPerson(context, 225, 815, 0.72, '#33475A', 1, 24 + Math.sin(time * 1.4) * 8);
 }
 
-function drawFallbackArtwork(context, scene, colors, localTime, progress = 0) {
+const FALLBACK_ENVIRONMENTS = [
+  'studio_spotlight',
+  'mind_room',
+  'crossroads',
+  'clock_tower',
+  'city_night',
+];
+const FALLBACK_PROPS = [
+  'glowing_phone',
+  'thought_cloud',
+  'golden_scale',
+  'locked_door_key',
+  'chess_crown',
+  'hourglass',
+  'spotlight_mirror',
+];
+const FALLBACK_ACTIONS = [
+  'pointing',
+  'thinking_chin',
+  'shielding',
+  'celebrating',
+  'reaching',
+];
+const FALLBACK_FRAMINGS = [
+  { name: 'wide', characterX: 205, groundY: 858, characterScale: 0.78, propX: 482, propY: 635, propScale: 0.5 },
+  { name: 'left_medium', characterX: 165, groundY: 858, characterScale: 0.92, propX: 485, propY: 620, propScale: 0.53 },
+  { name: 'right_close', characterX: 222, groundY: 865, characterScale: 1.08, propX: 470, propY: 620, propScale: 0.46 },
+  { name: 'low_angle', characterX: 170, groundY: 890, characterScale: 0.94, propX: 478, propY: 575, propScale: 0.5 },
+  { name: 'high_angle', characterX: 215, groundY: 830, characterScale: 0.84, propX: 475, propY: 540, propScale: 0.58 },
+];
+
+export function buildKeywordScenePlan(scene, sceneSeed = '', beatIndex = 0) {
   const narration = String(scene.narration || scene.narrationSlice || '');
   const text = narration.toLowerCase();
-  const accent = colors[2];
-  const phone = /(?:phone|mobile|notification|message|screen|मोबाइल|फोन|सूचना)/iu.test(text);
+  const seed = String(sceneSeed || 'dimag-cinematic');
+  const index = Math.max(0, Math.floor(safeNumber(beatIndex)));
+  const cycle = (items, salt) => items[(hashString(`${seed}:${salt}`) + index) % items.length];
   const thinking = /(?:thought|focus|brain|dimaag|dimag|soch|mann|vichaar|vichar|दिमाग|सोच)/iu.test(text);
-  const scale = /(?:balance|scale|fair|decision|faisla|santulan|तुलना|संतुलन)/iu.test(text);
-  const chess = /(?:chess|shatranj|pawn|crown|raja|राजा)/iu.test(text);
-  const time = /(?:time|clock|hour|waqt|samay|ghadi|pal|retire)/iu.test(text);
-  const key = /(?:secret|reveal|truth|key|chaabi|chabi|mask|raaz|sach|roshni|rahasya|chhupa|छुपा|सच|रहस्य|राज़|राज|trap|locked|lock|cage|jaal|bandhan|escape|nikal|जाल|फँस|फंस|ताला)/iu.test(text);
-  const crossroads = /(?:choice|choose|path|raasta|rasta|vikalp|decision|faisla)/iu.test(text);
-  const environment = time
-    ? 'clock_tower'
-    : crossroads
-      ? 'crossroads'
-      : thinking
-        ? 'mind_room'
-        : /(?:city|raat|night|shehar|शहर|रात)/iu.test(text)
-          ? 'city_night'
-          : 'studio_spotlight';
-  const prop = phone
-    ? 'glowing_phone'
-    : thinking
-      ? 'thought_cloud'
-      : scale
-        ? 'golden_scale'
-        : chess
-          ? 'chess_crown'
-          : time
-            ? 'hourglass'
-            : key
-              ? 'locked_door_key'
-              : 'spotlight_mirror';
   const emotion = /(?:win|success|jeet|manzil|confident|safal|जीत|सफल)/iu.test(text)
     ? 'confident'
     : /(?:realiz|samajh|seekh|aha|sach|reveal|roshni|samjha|समझ|सीख|सच)/iu.test(text)
@@ -1707,67 +1712,46 @@ function drawFallbackArtwork(context, scene, colors, localTime, progress = 0) {
         : thinking
           ? 'thinking'
           : 'neutral';
-  const action = /(?:win|success|jeet|manzil|celebrat|safal|जीत|सफल)/iu.test(text)
-    ? 'celebrating'
-    : scale || crossroads
-      ? 'pointing'
-      : /(?:trap|locked|lock|cage|jaal|bandhan|ताला)/iu.test(text)
-        ? 'shielding'
-      : key || phone
-        ? 'reaching'
-        : thinking
-          ? 'thinking_chin'
-          : /(?:protect|shield|bachao|raksha|सुरक्षा)/iu.test(text)
-            ? 'shielding'
-            : 'idle';
+  return {
+    environment: cycle(FALLBACK_ENVIRONMENTS, 'environment'),
+    prop: cycle(FALLBACK_PROPS, 'prop'),
+    action: cycle(FALLBACK_ACTIONS, 'action'),
+    framing: cycle(FALLBACK_FRAMINGS, 'framing'),
+    emotion,
+  };
+}
 
+function drawFallbackArtwork(context, scene, colors, localTime, progress = 0, sceneSeed = '', beatIndex = 0) {
+  const narration = String(scene.narration || scene.narrationSlice || '');
+  const text = narration.toLowerCase();
+  const accent = colors[2];
+  const plan = buildKeywordScenePlan(scene, sceneSeed, beatIndex);
+  const { framing } = plan;
   drawStoryEnvironment(context, {
-    kind: environment,
+    kind: plan.environment,
     accent,
     secondary: colors[1],
     time: localTime,
   });
-  if (scale || crossroads) {
-    drawCartoonCharacter(context, {
-      x: 190 + Math.sin(localTime * 1.3) * 7,
-      groundY: 858,
-      scale: 0.86,
-      facing: 1,
-      gazeX: 6,
-      emotion,
-      action,
-      accent,
-      time: localTime,
-    });
-    drawStoryProp(context, {
-      kind: prop,
-      x: 478,
-      y: scale ? 637 : 650,
-      scale: scale ? 0.52 : 0.58,
-      accent,
-      time: localTime,
-    });
-  } else {
-    drawStoryProp(context, {
-      kind: prop,
-      x: 470,
-      y: 625 - progress * 5,
-      scale: 0.52,
-      accent,
-      time: localTime,
-    });
-    drawCartoonCharacter(context, {
-      x: 250 + Math.sin(localTime * 1.1) * 5,
-      groundY: 858,
-      scale: 0.9,
-      facing: 1,
-      gazeX: 6,
-      emotion,
-      action,
-      accent,
-      time: localTime,
-    });
-  }
+  drawStoryProp(context, {
+    kind: plan.prop,
+    x: framing.propX,
+    y: framing.propY - progress * 5,
+    scale: framing.propScale,
+    accent,
+    time: localTime,
+  });
+  drawCartoonCharacter(context, {
+    x: framing.characterX + Math.sin(localTime * 1.1) * 5,
+    groundY: framing.groundY,
+    scale: framing.characterScale,
+    facing: 1,
+    gazeX: 6,
+    emotion: plan.emotion,
+    action: plan.action,
+    accent,
+    time: localTime,
+  });
   if (/(?:pause|silence|silent|listen|talk|conversation|khamosh|chup|sannata|baat|suno|खामोश|चुप|सन्नाटा)/iu.test(text)) {
     drawCartoonCharacter(context, {
       x: 520,
@@ -1930,7 +1914,7 @@ function renderSceneCanvas(scene, localTime, duration, options = {}) {
     ? executeSceneCode(scene, context, localTime, progress)
     : false;
   if (!renderedGeneratedScene) {
-    drawFallbackArtwork(context, scene, colors, localTime, progress);
+    drawFallbackArtwork(context, scene, colors, localTime, progress, sceneSeed, sceneIndex);
   }
   context.restore();
   context.restore();
