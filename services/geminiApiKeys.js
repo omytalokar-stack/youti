@@ -9,7 +9,7 @@ const RETRYABLE_CODES = new Set([
 ]);
 const KEY_FAILURE_STATUSES = new Set([401, 403, 429]);
 const DEFAULT_TEXT_MODELS = Object.freeze([
-  'gemini-2.5-flash',
+  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
 ]);
 const DEPRECATED_GEMINI_3_CONFIG_KEYS = new Set([

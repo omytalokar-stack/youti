@@ -46,7 +46,7 @@ Dashboard ka **Create & Publish Short** button connected channel ke context aur 
 ### 3.3 Gemini Studio
 
 - Backend `GEMINI_API_KEY` se `_2` through `_5` tak aur comma-separated `GEMINI_API_KEYS` se deduplicated key pool banata hai aur retryable failures par key rotate karta hai.
-- Script generation ka default text-model cascade `gemini-2.5-flash` aur `gemini-3.5-flash-lite` hai. Gemini 3.5 requests se unsupported sampling parameters hataaye jaate hain; model/key failures ke liye configured pairs par bounded fallback hota hai.
+- Script generation ka default text-model cascade `gemini-3.8-flash` aur `gemini-3.5-flash-lite` hai. Gemini 3 requests se unsupported sampling parameters hataaye jaate hain; model/key failures ke liye configured pairs par bounded fallback hota hai.
 - Chat apne configured text models par bounded fallback karta hai. TTS sirf `GEMINI_TTS_MODEL` audio request karta hai; common provider failures par Microsoft Edge TTS fallback hota hai, aur early-closed audio stream par ek retry hota hai.
 - Chat, response regenerate, copy aur local like/dislike controls available hain.
 - Chat history server ya MongoDB mein persist nahi hoti.

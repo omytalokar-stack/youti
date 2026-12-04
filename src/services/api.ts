@@ -1,13 +1,17 @@
+const DEFAULT_PRODUCTION_API_URL = 'https://youti-1.onrender.com';
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
-const API_BASE_URL = configuredApiUrl
-  ? configuredApiUrl.endsWith('/api')
-    ? configuredApiUrl
-    : `${configuredApiUrl}/api`
+const API_ORIGIN_URL = import.meta.env.MODE === 'production'
+  ? DEFAULT_PRODUCTION_API_URL
+  : configuredApiUrl || '';
+const API_BASE_URL = API_ORIGIN_URL
+  ? API_ORIGIN_URL.endsWith('/api')
+    ? API_ORIGIN_URL
+    : `${API_ORIGIN_URL}/api`
   : '/api';
-const API_ORIGIN = configuredApiUrl
-  ? configuredApiUrl.endsWith('/api')
-    ? configuredApiUrl.slice(0, -4)
-    : configuredApiUrl
+const API_ORIGIN = API_ORIGIN_URL
+  ? API_ORIGIN_URL.endsWith('/api')
+    ? API_ORIGIN_URL.slice(0, -4)
+    : API_ORIGIN_URL
   : '';
 const API_REQUEST_TIMEOUT_MS = 180_000;
 
