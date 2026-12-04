@@ -8,10 +8,16 @@ const RETRYABLE_CODES = new Set([
   'UNAVAILABLE',
 ]);
 const KEY_FAILURE_STATUSES = new Set([401, 403, 429]);
-// Gemini 2.5 Flash-Lite returns 404 for this API key; 3.5 Flash-Lite is the supported replacement.
+// Gemini 2.5 Flash is deprecated; use the current stable Flash models.
 const DEFAULT_TEXT_MODELS = Object.freeze([
-  'gemini-2.5-flash',
+  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+]);
+const DEPRECATED_GEMINI_3_CONFIG_KEYS = new Set([
+  'temperature',
+  'topP',
+  'topK',
+  'candidateCount',
 ]);
 let nextKeyIndex = 0;
 
@@ -64,6 +70,21 @@ export function removeUndefinedConfigValues(value) {
     );
   }
   return value;
+}
+
+export function normalizeGeminiGenerationConfig(config, model) {
+  const normalized = removeUndefinedConfigValues(config);
+  if (
+    !normalized ||
+    typeof normalized !== 'object' ||
+    Array.isArray(normalized) ||
+    !/^gemini-3\./iu.test(model)
+  ) {
+    return normalized;
+  }
+  return Object.fromEntries(
+    Object.entries(normalized).filter(([key]) => !DEPRECATED_GEMINI_3_CONFIG_KEYS.has(key)),
+  );
 }
 
 function getErrorCode(error) {

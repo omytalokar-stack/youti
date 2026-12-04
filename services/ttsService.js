@@ -11,7 +11,6 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { sanitizeSpokenText } from './geminiService.js';
 import {
   getGeminiErrorStatus,
-  removeUndefinedConfigValues,
   runGeminiWithFallback,
 } from './geminiApiKeys.js';
 
@@ -67,6 +66,30 @@ async function generateEdgeTtsVoiceover(spokenText, outputPath) {
   }
 }
 
+export function createGeminiTtsRequest(model, spokenText, voiceName = 'Puck') {
+  return {
+    model,
+    input: [{
+      type: 'user_input',
+      content: [{
+        type: 'text',
+        text: spokenText,
+        annotations: [{
+          type: 'speech_metadata',
+          speaker: 'Narrator',
+          style: 'clear, natural Hindi narration',
+        }],
+      }],
+    }],
+    response_format: { type: 'audio' },
+    generation_config: {
+      speech_config: {
+        speakers: [{ speaker: 'Narrator', voice: voiceName }],
+      },
+    },
+  };
+}
+
 export async function generateVoiceover(text, outputPath) {
   const spokenText = sanitizeSpokenText(text);
   if (!spokenText) {
@@ -87,28 +110,16 @@ export async function generateVoiceover(text, outputPath) {
         const client = new GoogleGenAI({
           apiKey,
           httpOptions: {
+            apiVersion: 'v1beta',
             timeout: 30000,
             retryOptions: { attempts: 1 },
           },
         });
-        return client.models.generateContent(removeUndefinedConfigValues({
+        return client.interactions.create(createGeminiTtsRequest(
           model,
-          contents: [{
-            parts: [{
-              text: spokenText,
-            }],
-          }],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: process.env.GEMINI_TTS_VOICE || 'Puck',
-                },
-              },
-            },
-          },
-        }));
+          spokenText,
+          process.env.GEMINI_TTS_VOICE || 'Puck',
+        ));
       },
     }));
   } catch (error) {
@@ -129,13 +140,12 @@ export async function generateVoiceover(text, outputPath) {
     }
   }
 
-  const audio = response.candidates?.[0]?.content?.parts
-    ?.find((part) => part.inlineData?.data)?.inlineData;
-  if (!audio?.data || !audio.mimeType) {
+  const audio = response.output_audio;
+  if (!audio?.data) {
     throw new Error('Gemini did not return usable voiceover audio.');
   }
 
-  const mimeType = audio.mimeType.toLowerCase();
+  const mimeType = (audio.mime_type || 'audio/wav').toLowerCase();
   const extension = mimeType.startsWith('audio/wav')
     ? '.wav'
     : mimeType.startsWith('audio/pcm') || mimeType.startsWith('audio/l16')

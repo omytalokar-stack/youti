@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   getGeminiErrorStatus,
   getGeminiTextModels,
+  normalizeGeminiGenerationConfig,
   removeUndefinedConfigValues,
   runGeminiWithFallback,
 } from './geminiApiKeys.js';
@@ -42,12 +43,10 @@ const SCRIPT_RESPONSE_SCHEMA = {
           highlightedWord: { type: Type.STRING },
         },
         required: ['start', 'end', 'text', 'highlightedWord'],
-        maxProperties: 4,
       },
     },
   },
   required: ['hook', 'script', 'title', 'description', 'tags', 'subtitleBeats'],
-  maxProperties: 6,
 };
 const DIAGNOSIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -59,7 +58,6 @@ const DIAGNOSIS_RESPONSE_SCHEMA = {
     experimentNote: { type: Type.STRING },
   },
   required: ['diagnosis', 'hookAngle', 'visualMood', 'pacing', 'experimentNote'],
-  maxProperties: 5,
 };
 const SCENE_CODE_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -77,12 +75,10 @@ const SCENE_CODE_RESPONSE_SCHEMA = {
           code: { type: Type.STRING },
         },
         required: ['start', 'end', 'spokenSegment', 'code'],
-        maxProperties: 4,
       },
     },
   },
   required: ['scenes'],
-  maxProperties: 1,
 };
 const STORYBOARD_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -116,12 +112,10 @@ const STORYBOARD_RESPONSE_SCHEMA = {
           'cameraMotion',
           'palette',
         ],
-        maxProperties: 7,
       },
     },
   },
   required: ['beats'],
-  maxProperties: 1,
 };
 const ATTENTION_HOOKS = new Set([
   'pattern_interrupt_zoom',
@@ -215,7 +209,7 @@ async function generateContent(contents, config, models, validateResponse) {
             retryOptions: { attempts: 1 },
           },
         });
-        const requestConfig = removeUndefinedConfigValues(config);
+        const requestConfig = normalizeGeminiGenerationConfig(config, requestedModel);
         return client.models.generateContent(removeUndefinedConfigValues({
           model: requestedModel,
           contents,
@@ -458,7 +452,6 @@ export async function diagnoseChannelPerformance(recentVideoMetrics) {
       systemInstruction: 'You are a cautious YouTube Shorts analytics coach. Use only the metrics provided. Recommend one measurable next-video experiment that changes hook angle, visual mood, and pacing without promising reach.',
       responseMimeType: 'application/json',
       responseSchema: DIAGNOSIS_RESPONSE_SCHEMA,
-      temperature: 0.2,
     },
     CHAT_MODELS(),
   );
@@ -615,7 +608,6 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
       systemInstruction,
       responseMimeType: 'application/json',
       responseSchema: SCRIPT_RESPONSE_SCHEMA,
-      temperature: 0.9,
     },
     SCRIPT_MODELS(),
     validateAutomatedShortResponse,
@@ -672,7 +664,7 @@ export async function generateChatResponse(prompt) {
   return {
     response: response.text,
     model: {
-      'gemini-2.5-flash': 'Gemini 2.5 Flash',
+      'gemini-3.8-flash': 'Gemini 3.8 Flash',
       'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
       'gemini-2.0-flash': 'Gemini 2.0 Flash',
     }[model] ?? model,
