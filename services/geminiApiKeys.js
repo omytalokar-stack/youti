@@ -1,16 +1,25 @@
-const RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 408, 429, 500, 503, 504]);
+const RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 408, 429, 500, 502, 503, 504]);
 const RETRYABLE_CODES = new Set([
+  'ABORT_ERR',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
   'INVALID_ARGUMENT',
   'DEADLINE_EXCEEDED',
   'INTERNAL',
   'NOT_FOUND',
   'RESOURCE_EXHAUSTED',
+  'TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
   'UNAVAILABLE',
 ]);
 const KEY_FAILURE_STATUSES = new Set([401, 403, 429]);
 const DEFAULT_TEXT_MODELS = Object.freeze([
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
 ]);
 const DEPRECATED_GEMINI_3_CONFIG_KEYS = new Set([
   'temperature',
@@ -121,6 +130,10 @@ export function getGeminiErrorStatus(error) {
   if (status !== null) return status;
   switch (getErrorCode(error)) {
     case 'DEADLINE_EXCEEDED':
+    case 'ETIMEDOUT':
+    case 'TIMEOUT':
+    case 'UND_ERR_CONNECT_TIMEOUT':
+    case 'UND_ERR_HEADERS_TIMEOUT':
       return 504;
     case 'RESOURCE_EXHAUSTED':
       return 429;
@@ -137,7 +150,10 @@ export function isRetryableGeminiError(error) {
   const message = getErrorMessage(error);
   return (status !== null && RETRYABLE_STATUSES.has(status))
     || RETRYABLE_CODES.has(code)
-    || /DEADLINE_EXCEEDED|RESOURCE_EXHAUSTED|UNAVAILABLE/.test(message);
+    || /DEADLINE_EXCEEDED|RESOURCE_EXHAUSTED|UNAVAILABLE|TIMED?\s?OUT|NETWORK|FETCH FAILED|SOCKET HANG UP|CONNECTION RESET|CONNECTION REFUSED|DNS/u.test(message)
+    || (error && typeof error === 'object' && error.cause
+      ? isRetryableGeminiError(error.cause)
+      : false);
 }
 
 export function shouldTryAnotherGeminiKey(error) {
@@ -187,7 +203,6 @@ export async function runGeminiWithFallback({
   models,
   invoke,
   apiKeys = getGeminiApiKeys(),
-  maxRetries,
   validateResponse,
 }) {
   if (!Array.isArray(models) || models.length === 0 || models.some((model) => !model)) {
@@ -199,18 +214,13 @@ export async function runGeminiWithFallback({
   if (typeof invoke !== 'function') {
     throw new Error('A Gemini request function is required.');
   }
-  const retryLimit = maxRetries ?? (apiKeys.length * models.length) - 1;
-  if (!Number.isInteger(retryLimit) || retryLimit < 0 || retryLimit >= apiKeys.length * models.length) {
-    throw new Error('Gemini fallback retries must be within the configured key/model pair count.');
-  }
-
   const startKeyIndex = nextKeyIndex % apiKeys.length;
   nextKeyIndex = (startKeyIndex + 1) % apiKeys.length;
   let current = { keyIndex: startKeyIndex, modelIndex: 0 };
   const attempted = new Set();
   let lastError;
 
-  for (let attemptNumber = 0; attemptNumber <= retryLimit; attemptNumber += 1) {
+  for (let attemptNumber = 0; attemptNumber < apiKeys.length * models.length; attemptNumber += 1) {
     attempted.add(attemptKey(current));
     const model = models[current.modelIndex];
     try {
@@ -239,7 +249,7 @@ export async function runGeminiWithFallback({
       };
     } catch (error) {
       lastError = error;
-      if (!isRetryableGeminiError(error) || attemptNumber === retryLimit) {
+      if (!isRetryableGeminiError(error) || attemptNumber === apiKeys.length * models.length - 1) {
         throw error;
       }
 

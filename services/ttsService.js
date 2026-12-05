@@ -147,7 +147,6 @@ export async function generateVoiceover(text, outputPath) {
           process.env.GEMINI_TTS_VOICE || 'Puck',
         ));
       },
-      maxRetries: 0,
     }));
   } catch (error) {
     if (!shouldFallbackToEdgeTts(error)) {

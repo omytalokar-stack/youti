@@ -134,6 +134,67 @@ const isStoryboardPalette = (palette) => (
   palette.length === 3 &&
   palette.every((color) => typeof color === 'string' && /^#[\da-f]{6}$/iu.test(color))
 );
+const DEFAULT_STORYBOARD_PALETTES = [
+  ['#101820', '#29445A', '#F3C969'],
+  ['#111827', '#344A67', '#79C5EE'],
+  ['#17131F', '#493A58', '#DFBD73'],
+  ['#101B1B', '#31534C', '#F5B65D'],
+];
+
+function normalizeStoryboardChoice(value, choices, fallback) {
+  if (typeof value !== 'string') return fallback;
+  const normalized = value.trim().toLowerCase().replace(/[\s-]+/gu, '_');
+  return choices.has(normalized) ? normalized : fallback;
+}
+
+export function normalizeStoryboardBeats(response, narrationSegments) {
+  const beats = Array.isArray(response)
+    ? response
+    : response?.beats ?? response?.storyboard?.beats ?? response?.storyboard ?? response?.scenes;
+  if (!Array.isArray(beats) || beats.length !== narrationSegments.length) return null;
+
+  const normalized = [];
+  for (const [index, beat] of beats.entries()) {
+    const expected = narrationSegments[index];
+    if (!beat || typeof beat !== 'object' || Array.isArray(beat)) return null;
+    const spokenSegment = beat.spokenSegment ?? beat.narration ?? beat.text;
+    if (
+      typeof spokenSegment === 'string' &&
+      spokenSegment.trim().replace(/\s+/gu, ' ') !== expected.narration.trim().replace(/\s+/gu, ' ')
+    ) return null;
+
+    const paletteValue = beat.palette ?? beat.colors ?? beat.colorPalette;
+    const palette = Array.isArray(paletteValue)
+      ? paletteValue
+      : paletteValue && typeof paletteValue === 'object'
+        ? [paletteValue.bgDark, paletteValue.midAccent, paletteValue.brightHighlight]
+        : null;
+    const validPalette = isStoryboardPalette(palette)
+      ? palette.map((color) => color.toUpperCase())
+      : DEFAULT_STORYBOARD_PALETTES[index % DEFAULT_STORYBOARD_PALETTES.length];
+    const visualAction = beat.visualAction ?? beat.action ?? beat.description;
+    normalized.push({
+      start: expected.start,
+      end: expected.end,
+      spokenSegment: expected.narration,
+      attentionHook: normalizeStoryboardChoice(
+        beat.attentionHook ?? beat.hook,
+        ATTENTION_HOOKS,
+        [...ATTENTION_HOOKS][index % ATTENTION_HOOKS.size],
+      ),
+      visualAction: typeof visualAction === 'string' && visualAction.trim()
+        ? visualAction.trim().slice(0, 700)
+        : expected.narration,
+      cameraMotion: normalizeStoryboardChoice(
+        beat.cameraMotion ?? beat.camera,
+        CAMERA_MOTIONS,
+        [...CAMERA_MOTIONS][index % CAMERA_MOTIONS.size],
+      ),
+      palette: validPalette,
+    });
+  }
+  return normalized;
+}
 
 const META_INSTRUCTION_LINE = /^\s*(?:(?:system|voiceover|narration|script|tts)\s+)?(?:instructions?\s*:|(?:do not|don't)\s+(?:translate|add|omit|read|repeat|say|include)\b|read\s+(?:this|the following)\b|say\s+exactly\b|return\s+only\b)/i;
 const SCRIPT_LABEL = /^\s*(?:system instructions?|hook|narration|voiceover|voice-over|script|spoken text|dialogue|tts|output)\s*:\s*/i;
@@ -312,31 +373,16 @@ export async function generateCinematicSceneCode({
   }
 
   try {
-    storyboard = JSON.parse(response.text || '{}')?.beats;
+    storyboard = normalizeStoryboardBeats(
+      JSON.parse(response.text || '{}'),
+      narrationSegments,
+    );
   } catch {
     console.warn('[visuals] Storyboard Director returned invalid JSON; using keyword-driven story visuals.');
     return null;
   }
 
-  if (
-    !Array.isArray(storyboard) ||
-    storyboard.length !== narrationSegments.length ||
-    storyboard.some((beat, index) => {
-      const expected = narrationSegments[index];
-      return !beat ||
-        !Number.isFinite(beat.start) ||
-        !Number.isFinite(beat.end) ||
-        beat.start !== expected.start ||
-        beat.end !== expected.end ||
-        beat.spokenSegment !== expected.narration ||
-        !ATTENTION_HOOKS.has(beat.attentionHook) ||
-        typeof beat.visualAction !== 'string' ||
-        !beat.visualAction.trim() ||
-        beat.visualAction.length > 700 ||
-        !CAMERA_MOTIONS.has(beat.cameraMotion) ||
-        !isStoryboardPalette(beat.palette);
-    })
-  ) {
+  if (!storyboard) {
     console.warn('[visuals] Storyboard Director returned invalid scene plans; using keyword-driven story visuals.');
     return null;
   }

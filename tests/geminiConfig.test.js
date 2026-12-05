@@ -83,8 +83,8 @@ test('Gemini text models use the primary cascade and support an environment over
   try {
     delete process.env.GEMINI_TEXT_MODELS;
     assert.deepEqual(getGeminiTextModels(), [
-      'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
     ]);
 
     process.env.GEMINI_TEXT_MODELS = 'custom-fast, custom-safe,custom-fast';
@@ -95,8 +95,8 @@ test('Gemini text models use the primary cascade and support an environment over
   }
 });
 
-test('Gemini retries transient 503/504 failures across every configured model and key', async () => {
-  for (const status of [503, 504]) {
+test('Gemini retries transient provider failures across every configured model and key', async () => {
+  for (const status of [429, 500, 502, 503, 504]) {
     const attempts = [];
     const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
     const apiKeys = ['key-one', 'key-two', 'key-three', 'key-four', 'key-five'];
@@ -115,6 +115,30 @@ test('Gemini retries transient 503/504 failures across every configured model an
     assert.deepEqual(new Set(attempts.map(({ model }) => model)), new Set(models));
     assert.deepEqual(new Set(attempts.map(({ apiKey }) => apiKey)), new Set(apiKeys));
     assert.equal(new Set(attempts.map(({ apiKey, model }) => `${apiKey}:${model}`)).size, attempts.length);
+  }
+});
+
+test('Gemini retries common network timeout and nested transport errors across the full key/model pool', async () => {
+  for (const error of [
+    Object.assign(new Error('request timed out'), { code: 'ETIMEDOUT' }),
+    Object.assign(new Error('fetch failed'), {
+      cause: Object.assign(new Error('connect timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    }),
+  ]) {
+    const attempts = [];
+    await assert.rejects(
+      runGeminiWithFallback({
+        models: ['gemini-lite', 'gemini-flash'],
+        apiKeys: ['key-one', 'key-two', 'key-three'],
+        invoke: async ({ apiKey, model }) => {
+          attempts.push(`${apiKey}:${model}`);
+          throw error;
+        },
+      }),
+      /timed out|fetch failed/iu,
+    );
+    assert.equal(attempts.length, 6);
+    assert.equal(new Set(attempts).size, attempts.length);
   }
 });
 
@@ -138,13 +162,13 @@ test('Gemini advances after a successful response fails script-format validation
   assert.deepEqual(attempts.map(({ model }) => model), ['gemini-fast', 'gemini-lite']);
 });
 
-test('Gemini fallback cycles models and keys without passing an undefined model', async () => {
+test('Gemini fallback ignores premature retry caps and visits every key/model pair', async () => {
   const attempts = [];
   await assert.rejects(
     runGeminiWithFallback({
       models: ['gemini-fast', 'gemini-lite'],
       apiKeys: ['key-one', 'key-two'],
-      maxRetries: 3,
+      maxRetries: 1,
       invoke: async ({ apiKey, model }) => {
         attempts.push({ apiKey, model });
         throw Object.assign(new Error('model unavailable'), { status: 404 });
