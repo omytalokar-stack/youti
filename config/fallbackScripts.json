@@ -1,240 +1,162 @@
 [
   {
-    "hook": "Space Mein Awaaz Nahi",
-    "script": "Space mein film jaisa dhamaka ho, toh kya uski awaaz sunai degi? Nahi, kyunki space lagbhag vacuum hai aur sound ko travel karne ke liye hawa, paani, ya koi material chahiye. Isliye astronauts spacewalk ke waqt apne suits ke radio se baat karte hain. Agli baar movie explosion dekho, socho asli space kitna silent hoga.",
-    "title": "Space Mein Explosion Sunai Kyun Nahi Deta?",
-    "description": "Space ke vacuum mein sound travel nahi kar sakta.",
-    "tags": ["space", "science", "facts"]
-  },
-  {
-    "hook": "Venus Ka Din Lamba",
-    "script": "Venus par ek din uske saal se bhi lamba hota hai, aur ye comparison pehli baar sunke ulta lagta hai. Planet apni dhuri par bahut dheere ghoomta hai, ek rotation mein lagbhag 243 Earth days leta hai, jabki Sun ke around orbit kareeb 225 din mein complete karta hai. Socho, wahan birthday aa jaye par din abhi khatam hi na hua ho!",
-    "title": "Venus Ka Din Saal Se Lamba Hai",
-    "description": "Venus ki rotation aur orbit ka surprising comparison.",
-    "tags": ["venus", "space", "science"]
-  },
-  {
-    "hook": "Moon Dheere Door Hoti",
-    "script": "Moon har saal Earth se kuch door ja rahi hai, magar iska matlab woh kal gayab nahi hogi. Laser reflectors par bheji roshni ke return time se scientists distance naapte hain, aur average recession lagbhag 3.8 centimeters per year milti hai. Tides Earth ki rotation se energy transfer karke Moon ki orbit ko dheere badhate hain. Tumne socha tha Moon abhi bhi move kar rahi hai?",
-    "title": "Moon Dheere Dheere Earth Se Door Ja Rahi Hai",
-    "description": "Laser measurements ne Moon ki gradual recession dikhayi.",
-    "tags": ["moon", "space", "science"]
-  },
-  {
-    "hook": "Black Hole Ka Jaal",
-    "script": "Black hole ko cosmic vacuum cleaner samajhna galat hai, lekin uske paas ek one-way boundary zaroor hoti hai. Is boundary ko event horizon kehte hain; ise cross karne ke baad light bhi bahar laut nahi sakti. Astronomers aas paas ke matter aur light par effects dekhkar unhe study karte hain. Tum event horizon ke paar kya dekhna chahoge?",
-    "title": "Black Hole Ka One-Way Point",
-    "description": "Event horizon ke baare mein ek basic space fact.",
-    "tags": ["blackhole", "space", "physics"]
-  },
-  {
-    "hook": "Neutron Star Ka Wazan",
-    "script": "Neutron star ka ek chhota sa tukda bhi imagination se pare dense hota hai. Massive star ke collapse ke baad bacha core itni tightly packed neutrons se ban sakta hai ki ek chammach matter ka mass arbon tons ke aas paas estimate kiya jata hai. Aise stars city jitne wide ho sakte hain, phir bhi Sun se zyada massive. Space ka sabse wild object kaunsa lagta hai?",
-    "title": "Neutron Star Ka Ek Chammach Kitna Bhaari?",
-    "description": "Neutron stars ki extraordinary density ka scale.",
-    "tags": ["neutronstar", "space", "science"]
-  },
-  {
-    "hook": "Suraj Ki Roshni Der",
-    "script": "Jab tum Sun ko dekhte ho, tum usse bilkul real time mein nahi dekh rahe hote. Sunlight ko space cross karke Earth tak aane mein kareeb aath minute bees second lagte hain. Agar Sun abhi badal jaye, humein pata chalne mein bhi utna hi waqt lagega. Kya tumne kabhi socha tha aasman hamesha thoda past dikha raha hai?",
-    "title": "Sunlight Earth Tak Kab Pahunchti Hai?",
-    "description": "Sun se aane wali roshni ka safar.",
-    "tags": ["sun", "space", "science"]
-  },
-  {
-    "hook": "Mars Par Neela Sunset",
-    "script": "Mars par sunset dekhoge toh rang Earth se ulta sa lag sakta hai. Uske atmosphere mein suspended dust blue light ko sunset ke aas paas zyada scatter karti hai, jis se Sun ke kareeb sky neela chamak sakta hai. Mars ki dust aur patla atmosphere light ko alag tarah bend nahi, scatter karte hain. Tum wahan se sunset dekhna pasand karoge?",
-    "title": "Mars Par Blue Sunset Kyun Dikhta Hai?",
-    "description": "Mars ke dhool bhare atmosphere ka optical effect.",
-    "tags": ["mars", "space", "science"]
-  },
-  {
-    "hook": "Yaadein Replay Nahi Hoti",
-    "script": "Tumhari memory phone ki video file jaisi exact recording nahi hoti. Jab tum koi purana moment yaad karte ho, dimaag usse stored pieces se dobara reconstruct karta hai; mood, naye facts aur kisi ki baat details ko badal sakti hain. Isi wajah se do log ek hi event ko alag yaad kar sakte hain, bina jaan bujhkar jhooth bole. Tumhari kaunsi childhood memory sabse clear lagti hai?",
-    "title": "Dimaag Memories Ko Replay Nahi Karta",
-    "description": "Human memory reconstruction ke baare mein ek psychology fact.",
-    "tags": ["psychology", "brain", "memory"],
+    "hook": "Ignore Ka Asli Matlab",
+    "script": "Ruko, ignore hone par turant message mat bhejo. Pehle apni feeling samjho, phir situation dekho. Dimaag silence ko rejection samajhne lagta hai. Par saamne wala busy ya distracted bhi ho sakta hai. Ek pause tumhe reaction se choice tak laata hai. Ab apni zarurat par dhyaan wapas lao. Twist yeh hai: tum khud ko sambhalo, tab control hai. Ruko, ignore hone par turant message mat bhejo.",
+    "title": "Ignore Hone Ki Psychology",
+    "description": "Human behavior ka ek relatable pattern: silence ko rejection samajhne se pehle context dekho.",
+    "tags": ["ignore psychology hindi", "human behavior", "emotional control"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Neend Yaadein Sanwaare",
-    "script": "Neend mein dimaag band nahi hota; woh din bhar ke experiences ko process karta rehta hai. Research batati hai ki sleep memory consolidation aur learning mein madad karti hai, halanki har detail permanently save nahi hoti. Dimaag kuch information ko strengthen karta hai aur kuch ko bhoolne deta hai, jo attention aur future learning ke liye useful ho sakta hai. Tum padhai ke baad achchi neend lete ho?",
-    "title": "Neend Memories Ko Kaise Sambhalti Hai?",
-    "description": "Sleep aur memory consolidation ka connection.",
-    "tags": ["psychology", "sleep", "brain"],
+    "hook": "Ping Ka Reward Loop",
+    "script": "Phone ki ping tumhara dhyaan kyun kheenchti hai? Notification kholna kabhi chhota reward lagta hai. Har ping zaroori nahi, par dimaag check karta hai. Kabhi kuch milta hai, aksar bas naya wait. Ye unpredictable reward habit ko kheench sakta hai. Phone door rakho, jab focus tumhari priority ho. Twist: tum ping chuno, ping tumhe nahi. Phone ki ping tumhara dhyaan kyun kheenchti hai?",
+    "title": "Phone Ping Reward Psychology",
+    "description": "Notifications, attention aur chhote rewards ke beech ka psychology loop samjho.",
+    "tags": ["phone addiction hindi", "notification psychology", "focus habits"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Octopus Ke Teen Dil",
-    "script": "Octopus ke paas ek nahi, teen hearts hote hain, aur har heart ka kaam thoda alag hai. Do branchial hearts blood ko gills tak pump karte hain, jahan oxygen milti hai; teesra heart oxygenated blood ko body mein bhejta hai. Octopus ka blood copper based protein hemocyanin ki wajah se neela dikhta hai. Agar tum octopus hote, teen hearts kaunsi problem solve karte?",
-    "title": "Octopus Ke Teen Hearts Kaise Kaam Karte Hain?",
-    "description": "Octopus ke unusual circulatory system ka fact.",
-    "tags": ["octopus", "animals", "nature"]
-  },
-  {
-    "hook": "Wombat Ke Cube Jaisa",
-    "script": "Wombat duniya ke un rare animals mein hai jiska poop cube shape ka hota hai. Scientists ne dekha ki uski intestine ke alag parts uneven tarah contract aur stretch karte hain; dheere dheere water absorb hote waqt ye process hard edges banata hai. Ye bathroom trick nahi, body ki unusual anatomy hai. Nature ne is shape ka kya kaam rakha hoga, tum kya sochte ho?",
-    "title": "Wombat Cube-Shaped Poop Kyun Karta Hai?",
-    "description": "Wombat anatomy se juda ek bizarre nature fact.",
-    "tags": ["wombat", "animals", "nature"]
-  },
-  {
-    "hook": "Sharks Jungle Se Purane",
-    "script": "Sharks ka evolutionary family tree pehle forests se bhi purana hai, jo timeline ko shocking bana deta hai. Fossil evidence batata hai ki shark lineage ke ancestors hundreds of millions of years pehle samundar mein the; bade forests baad mein develop hue. Is dauraan unhone mass extinctions bhi survive kiye. Tumhare hisaab se sharks itne lambe waqt tak kaise tik paye?",
-    "title": "Sharks Trees Se Bhi Purane Hain",
-    "description": "Sharks aur forests ke evolutionary timelines ka comparison.",
-    "tags": ["sharks", "evolution", "nature"]
-  },
-  {
-    "hook": "Axolotl Ang Phir Ugaye",
-    "script": "Axolotl ek salamander hai jo apne limbs ko dobara grow karne ki remarkable ability rakhta hai. Injury ke baad uske cells wound ke paas reorganize hote hain, aur regeneration se bone, muscle, nerves aur skin phir ban sakte hain. Axolotl ka biology research ke liye valuable model hai. Agar tumhe uski ek ability milti, tum kya choose karte?",
-    "title": "Axolotl Ki Limb Regeneration",
-    "description": "Axolotl ki remarkable regeneration ability.",
-    "tags": ["axolotl", "animals", "science"]
-  },
-  {
-    "hook": "Bijli Suraj Se Garam",
-    "script": "Lightning ka flash sirf bright nahi, uska narrow channel kuch pal ke liye Sun ki surface se bhi zyada hot ho sakta hai. Electric current hawa ko rapidly heat karta hai, aur air achanak expand hokar shock wave banati hai. Isi shock wave ko hum thunder ke roop mein sunte hain. Tum thunder suno toh lightning kitni door ho sakti hai, pata hai?",
-    "title": "Lightning Sun Se Zyada Garam Ho Sakti Hai",
-    "description": "Lightning ke extreme temperature ka science fact.",
-    "tags": ["lightning", "weather", "science"]
-  },
-  {
-    "hook": "Paani Teen Roop Saath",
-    "script": "Paani ka triple point ek precise condition hai jahan ice, liquid water aur water vapor ek saath exist kar sakte hain. Iske liye temperature aur pressure dono ko carefully control karna padta hai; ye normal kitchen ya weather condition nahi. Pressure badalne se water ka boiling aur freezing behavior bhi badal sakta hai. Socho, ek hi sample teen states mein ho, tum pehle kya notice karoge?",
-    "title": "Paani Ke Teen States Ek Saath",
-    "description": "Water ke triple point ka unusual physics fact.",
-    "tags": ["water", "physics", "science"]
-  },
-  {
-    "hook": "Cleopatra Moon Se Kareeb",
-    "script": "Cleopatra ko pyramids ke saath imagine karte hain, par woh Great Pyramid banne se zyada Moon landing ke kareeb thi. Giza ka Great Pyramid uske janm se do hazaar saal se bhi pehle ban chuka tha, jabki Cleopatra aur 1969 Apollo landing ke beech lagbhag do hazaar saal the. Tumhare liye kaunsa historical gap sabse surprising hai?",
-    "title": "Cleopatra Aur Moon Landing Ka Surprising Timeline",
-    "description": "Ancient Egyptian history ka surprising timeline comparison.",
-    "tags": ["history", "cleopatra", "pyramids"]
-  },
-  {
-    "hook": "Oxford Aztec Se Purana",
-    "script": "Oxford University mein teaching ke records 1096 tak pahunchte hain, jo Aztec empire ke rise se centuries pehle hai. England ke students us waqt padh rahe the jab Mexico mein Aztec civilization abhi apne later imperial period tak nahi pahunchi thi. University ki exact founding date nahi, par recorded teaching ka ye evidence milta hai. Tum kaunsi do civilizations compare karoge?",
-    "title": "Oxford Aztec Empire Se Purana Hai",
-    "description": "Oxford aur Aztec empire ke timelines ka comparison.",
-    "tags": ["history", "oxford", "aztec"]
-  },
-  {
-    "hook": "Greek Gear Ka Kamaal",
-    "script": "Antikythera mechanism ek ancient Greek device tha jo chhote gears se aasmani cycles model karta tha. Shipwreck se nikle is corroded object ke andar interlocking gears aur inscriptions mile, jinhe researchers ne carefully study kiya. Isse eclipses aur celestial positions jaise patterns predict karne mein madad mil sakti thi. Itne purane gears ko dekhkar tum sabse pehle kya poochoge?",
-    "title": "Antikythera: Ancient Greek Gear Computer",
-    "description": "Antikythera mechanism ka engineering aur history fact.",
-    "tags": ["history", "technology", "ancient"]
-  },
-  {
-    "hook": "Andhere Mein Jeevan",
-    "script": "Samundar ki gehraiyon mein kuch communities sunlight ke bina bhi thrive karti hain. Hydrothermal vents se nikle chemicals par microbes chemosynthesis karte hain, aur un microbes ko animals food ke roop mein use karte hain. Is tarah energy ka base sunlight wali photosynthesis ke bajay chemical reactions se aata hai. Tum andhere ocean mein pehli baar kaunsa creature dekhna chahoge?",
-    "title": "Samundar Ki Gehrai Mein Sunlight Ke Bina Life",
-    "description": "Hydrothermal vent ecosystems mein chemosynthesis.",
-    "tags": ["ocean", "deepsea", "nature"]
-  },
-  {
-    "hook": "Gehraai Ka Bhari Dabav",
-    "script": "Mariana Trench ke deepest hisson mein pressure ocean surface se lagbhag ek hazaar guna tak pahunch sakta hai. Itni gehrai par paani ka weight har direction se press karta hai, isliye ordinary equipment kaam nahi karega. Phir bhi kuch organisms is darkness aur pressure mein survive karte hain. Agar tumhe safe deep sea trip mile, kitni gehrai tak jaane ki himmat karoge?",
-    "title": "Mariana Trench Ka Crushing Pressure",
-    "description": "Deep ocean pressure ka scale samajhiye.",
-    "tags": ["ocean", "mariana", "science"]
-  },
-  {
-    "hook": "Khamoshi Bhi Bolti Hai",
-    "script": "Log aksar tumhari baat se pehle tumhari khamoshi notice karte hain. Jab tum jawab dene se pehle rukte ho, saamne wala khaali jagah apni assumptions se bhar sakta hai. Isliye ek pause kabhi confidence lagta hai, kabhi hesitation; sirf ek gesture se kisi ka character decide nahi hota. Repeated behavior aur context ko saath dekho. Log aksar tumhari baat se pehle tumhari khamoshi notice karte hain.",
-    "title": "Khamoshi Ko Log Kaise Samajhte Hain?",
-    "description": "Human behavior aur body language ko context mein samajhne ki psychology.",
-    "tags": ["human behavior hindi", "body language hindi", "psychology facts"],
+    "hook": "Yaadon Ka Twist",
+    "script": "Ruko, tumhari sabse pakki yaad badal sakti hai. Memory camera nahi, reconstructed scene hai. Har yaad karna, details ko phir jodta hai. Mood kal ke scene ko rang sakta hai. Isliye do log ek pal alag yaad karte hain. Confidence zyada hona, memory exact hone ka proof nahi. Twist: yaad sach lagti, par edit hoti rehti hai. Ruko, tumhari sabse pakki yaad badal sakti hai.",
+    "title": "Memory Reconstruction Psychology",
+    "description": "Memory kaise details dobara jodti hai aur confidence ko accuracy samajhne se kaise bachna hai.",
+    "tags": ["memory psychology hindi", "brain facts", "self awareness"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Bias Soch Ko Modta",
-    "script": "Confirmation bias tumhe apni galti se bachata hua lag sakta hai. Dimaag unhi examples ko notice karta hai jo bani belief ko support karein, aur opposite evidence ko kam importance deta hai. Apna opinion check karte waqt pucho, kaunsa fact mujhe galat prove kar sakta hai? Ye sawaal soch ko fair banata hai. Confirmation bias tumhe apni galti se bachata hua lag sakta hai.",
-    "title": "Confirmation Bias Ka Mind Trap",
-    "description": "Dark psychology aur decision making mein confirmation bias ka role.",
-    "tags": ["confirmation bias hindi", "dark psychology hindi", "decision making"],
+    "hook": "Soch Ka Bias Trap",
+    "script": "Tum apni hi soch ka proof kyun dhoondhte ho? Confirmation bias wahi facts pehle dikhata hai. Ulta evidence aaye, dimaag use halka kar deta hai. Isse purani belief safe lagti hai, sach nahi. Ek sawaal soch ka darwaza kholta hai. Kaunsa saboot mera opinion galat sabit kar sakta hai? Twist: doubt weakness nahi, thinking ka tool hota hai. Tum apni hi soch ka proof kyun dhoondhte ho?",
+    "title": "Confirmation Bias Ka Trap",
+    "description": "Confirmation bias aur decision making ko ek chhoti, relatable story se samjho.",
+    "tags": ["confirmation bias hindi", "dark psychology hindi", "critical thinking"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Reward Aadat Ko Badle",
-    "script": "Chhota reward tumhari habit ko quietly strong bana sakta hai. Jab kisi action ke baad pleasant result milta hai, dimaag us action ko dobara karne ki possibility badha sakta hai. Isliye phone notifications check karna easy lagta hai, par habit ke liye bhi small progress ko notice karo. Reward ko goal se jodo, distraction se nahi. Chhota reward tumhari habit ko quietly strong bana sakta hai.",
-    "title": "Ek Chhota Reward Habit Kaise Badalta Hai?",
-    "description": "Human psychology aur habits ke peeche reward cycle ka simple explanation.",
-    "tags": ["habit psychology hindi", "success mindset hindi", "brain reward cycle"],
+    "hook": "Boundary Ka Signal",
+    "script": "Har haan bolkar, tum khud ko thaka rahe ho. Boundary, dusron ko saza dena nahi hoti. Apna waqt aur energy saaf batana hota hai. Guilt pehle aata hai, phir clarity badhti hai. Respectful log tumhari limit sun kar adjust karenge. Jo gussa ho, shayad access kho raha hai. Twist yeh hai: no kehna, kabhi rishta bachata hai. Har haan bolkar, tum khud ko thaka rahe ho.",
+    "title": "Boundary Psychology: Haan Zaroori Nahi",
+    "description": "Healthy boundaries ko guilt nahi, self-respect aur clear communication ke lens se dekho.",
+    "tags": ["healthy boundaries hindi", "self respect", "people pleasing"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Har Jawaab Zaroori Nahi",
-    "script": "Har baat ka jawab dena zaroori nahi hota. Kabhi turant reaction dene se tum apni priority bhool jaate ho, jabki chhota pause situation ko samajhne ka waqt deta hai. Pehle facts dekho, phir words chuno, aur zarurat ho tabhi bolo. Khamoshi weakness nahi, sochne ki jagah ho sakti hai; strategy ka matlab har pal jeetna nahi, pal chunna hai. Har baat ka jawab dena zaroori nahi hota.",
-    "title": "Chanakya Niti: Kab Chup Rehna Chahiye?",
-    "description": "Chanakya niti aur success mindset se judi strategic patience ki baat.",
-    "tags": ["chanakya niti hindi", "strategic patience", "mindset tips hindi"],
+    "hook": "Crowd Ka Shortcut",
+    "script": "Sab kar rahe hain, isliye tum bhi ruk gaye? Unclear moment mein group shortcut ban jaata hai. Social proof shortcut hai, final proof nahi. Trend dekhna useful hai, par source bhi check karo. Popularity evidence ka badal nahi ban sakti. Crowd kabhi wahi repeat karta hai jo sabne dekha. Twist yeh hai: crowd clue hai, tumhara answer nahi. Sab kar rahe hain, isliye tum bhi ruk gaye?",
+    "title": "Social Proof Psychology",
+    "description": "Group behavior ek clue deta hai, par popular choice hamesha sahi nahi hoti.",
+    "tags": ["social proof hindi", "group behavior", "decision making"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Galti Maan Lo Aaj",
-    "script": "Kabhi dimaag apni galti maan ne se bachta hai. Jab tumhara decision tumhari values se takrata hai, andar tension mehsoos hoti hai; ise cognitive dissonance kehte hain. Dimaag facts ko ignore karke apni choice justify kar sakta hai, isliye khud se pucho: main kya seekh sakta hoon? Ek chhota correction kamzori nahi, behtar soch ka signal hai. Kabhi dimaag apni galti maan ne se bachta hai.",
-    "title": "Cognitive Dissonance Ka Asar",
-    "description": "Cognitive dissonance aur apne decisions ko samajhne ka simple psychology fact.",
-    "tags": ["cognitive dissonance hindi", "decision psychology", "self awareness hindi"],
+    "hook": "Spotlight Effect Samjho",
+    "script": "Lagta hai, sab tumhari galti dekh rahe hain? Log aksar apni duniya mein busy rehte hain. Psychology ise spotlight effect kehti hai. Hum apni visibility ko dusron se zyada samajhte hain. Isliye awkward moment dimag mein badi lagti hai. Par audience shayad agle pal bhool chuki hoti hai. Twist yeh hai: tumhari freedom, unki attention se badi hai. Lagta hai, sab tumhari galti dekh rahe hain?",
+    "title": "Spotlight Effect Psychology",
+    "description": "Spotlight effect samjho: log aksar apne baare mein hi zyada soch rahe hote hain.",
+    "tags": ["spotlight effect hindi", "social anxiety", "human psychology"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Focus Ka Blind Spot",
-    "script": "Kabhi saamne ki cheez bhi chhoot jaati hai. Jab dimaag ek kaam par focus lagata hai, aas paas ki details notice nahi hoti; ise inattentional blindness kehte hain. Yeh kisi ke saath ho sakta hai, isliye jaldi judgement se pehle context samjho aur attention ko thoda shift karo. Focus powerful hai, par awareness bhi zaroori hai. Kabhi saamne ki cheez bhi chhoot jaati hai.",
-    "title": "Focus Mein Chhupa Blind Spot",
-    "description": "Attention, focus, aur inattentional blindness ko samajhne ki psychology.",
-    "tags": ["attention psychology hindi", "focus blind spot", "human behavior hindi"],
+    "hook": "Past Ka Sunk Cost",
+    "script": "Purana effort tumhe galat raaste par kyun rokta? Sunk cost bias, beet chuki mehnat ka pressure. Tum sochte ho, itna kiya, ab chhod nahi sakta. Par guzra waqt, agla faisla sahi nahi banata. Aaj poochho: aage kaunsa kadam value dega? Rukna haar nahi, kabhi direction change hota hai. Twist yeh hai: future tumhari mehnat maangta hai, past nahi. Purana effort tumhe galat raaste par kyun rokta?",
+    "title": "Sunk Cost Bias Psychology",
+    "description": "Guzri mehnat ko dekhkar galat decision continue karne wale sunk cost bias ko pehchano.",
+    "tags": ["sunk cost fallacy hindi", "decision psychology", "mindset"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Apni Limit Pehchano",
-    "script": "Har baar haan kehna achchai nahi hoti. Jab tum apni limit batate ho, tum dusron ko punish nahi kar rahe; tum apna time aur energy clear kar rahe ho. Respectful boundary simple hoti hai: kya acceptable hai, kya nahi, aur tum apni choice kaise follow karoge. Jo rishta tumhari had samajhta hai, usme honest baat ka space banta hai. Har baar haan kehna achchai nahi hoti.",
-    "title": "Healthy Boundaries Ka Signal",
-    "description": "Healthy boundaries aur self respect par ek practical human behavior insight.",
-    "tags": ["healthy boundaries hindi", "self respect", "human behavior"],
+    "hook": "Nuksaan Ka Darr",
+    "script": "Nuksaan ka darr, faayde se zyada kyun chubhta hai? Loss aversion, risk ko bhi bada dikhata hai. Hum safe choice pakad kar mauka chhod dete hain. Dimaag pehle poochta hai, kya kho sakta hoon? Par doosra sawaal bhi utna hi zaroori hai. Kya rukne se kuch behtar milne wala hai? Twist: safety kabhi opportunity ka mask pehenti hai. Nuksaan ka darr, faayde se zyada kyun chubhta hai?",
+    "title": "Loss Aversion Psychology",
+    "description": "Loss aversion samjho: nuksaan ka darr kabhi opportunities ko chhota kar deta hai.",
+    "tags": ["loss aversion hindi", "risk psychology", "decision making"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Halo Effect Ka Jaal",
+    "script": "Ek achchi baat, poori image chamka deti hai. Halo effect, ek quality se baaki judge karwata hai. Confident bolna, hamesha sahi hone ka proof nahi. Dimaag jaldi shortcut leta, details baad mein dekhta hai. Ek impression se pehle, repeated actions observe karo. Surface charming ho, phir bhi boundaries yaad rakho. Twist yeh hai: character consistency mein chhupa hota hai. Ek achchi baat, poori image chamka deti hai.",
+    "title": "Halo Effect Bias Psychology",
+    "description": "Halo effect aur first impressions ko repeated actions ke context mein samjho.",
+    "tags": ["halo effect hindi", "first impression psychology", "people reading"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Negativity Bias Samjho",
+    "script": "Bura comment, das tareefon ko kyun dhak deta hai? Negativity bias, threat par dhyaan zyada rokta hai. Dimaag risk yaad rakhta, humein alert karne ko. Par ek criticism tumhari poori kahani nahi hota. Evidence likho, praise aur feedback dono dekho. Har negative awaaz ko final verdict mat banao. Twist yeh hai: tum apni nazar balance kar sakte ho. Bura comment, das tareefon ko kyun dhak deta hai?",
+    "title": "Negativity Bias Psychology",
+    "description": "Negativity bias samjho aur ek criticism ko apni poori identity banne se roko.",
+    "tags": ["negativity bias hindi", "self esteem", "mindset psychology"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Overthinking Ka Loop",
+    "script": "Raat ko wahi baat dimaag mein kyun chalti? Overthinking jawab nahi, aksar naye doubts banati hai. Dimaag uncertainty solve karne ki koshish karta hai. Par har thought fact ya prediction nahi hoti. Ek line likho: abhi mere control mein kya hai? Agla chhota step chuno, poori ending nahi. Twist yeh hai: action kabhi clarity la sakta hai. Raat ko wahi baat dimaag mein kyun chalti?",
+    "title": "Overthinking Psychology",
+    "description": "Overthinking ke loop ko pehchano aur apne control mein aane wala agla step chuno.",
+    "tags": ["overthinking hindi", "self awareness", "mental clarity"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Cue Se Habit Banao",
+    "script": "Aadat willpower se nahi, cue se shuru hoti hai. Desk ek routine ka signal ban sakta hai. Cue dikhe, dimaag purana action yaad karta hai. Environment badlo, khud ko blame mat karo. Useful cheez paas rakho, distraction thoda door karo. Routine chhota rakho, repeat karna easy hoga. Twist yeh hai: sahi setup discipline ko aasaan banata hai. Aadat willpower se nahi, cue se shuru hoti hai.",
+    "title": "Habit Cue Psychology",
+    "description": "Habit cues aur environment design se ek naya routine shuru karne ka simple tareeka.",
+    "tags": ["habit psychology hindi", "habit cues", "success mindset"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Expectation Ka Cycle",
+    "script": "Tumhara expectation, tumhari body language badal sakta hai. Nervous ho, toh tum kam bolne lagte ho. Saamne wala hesitation ko disinterest samajh sakta hai. Phir uska response tumhari pehli soch confirm karta hai. Par yeh cycle certainty nahi, feedback loop hai. Ek open question, naya signal la sakta hai. Twist yeh hai: pehla andaaza khud sach ban sakta hai. Tumhara expectation, tumhari body language badal sakta hai.",
+    "title": "Expectation Loop Psychology",
+    "description": "Expectations, body language aur feedback loops ka ek grounded human behavior example.",
+    "tags": ["expectation effect hindi", "body language", "human behavior"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Time Ka Galat Estimate",
+    "script": "Das minute ka kaam, aksar lamba kyun khinchta hai? Planning fallacy, effort ko chhota dikhati hai. Hum best-case sochte, interruptions bhool jaate hain. Pichle kaam ka actual time likh kar dekho. Past estimate, future plan ko zyada real banata hai. Buffer jodo, taaki ek delay sab na bigaade. Twist yeh hai: smart planning, sachcha estimate maangti hai. Das minute ka kaam, aksar lamba kyun khinchta hai?",
+    "title": "Planning Fallacy Psychology",
+    "description": "Planning fallacy pehchano: actual past timing future plans ko realistic banati hai.",
+    "tags": ["planning fallacy hindi", "time management", "productivity psychology"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Adhoora Kaam Ka Loop",
+    "script": "Adhura task, dimaag mein baar baar kyun ghoome? Unfinished kaam, attention ka hissa roke rakhta hai. Zeigarnik effect, incomplete tasks yaad rehne ka pattern. Pending cheez urgent nahi, bas ek open loop hai. Agla step likho, phir task ko park karo. Likhna, dimaag ko thodi release de sakta hai. Twist yeh hai: park karna bhi progress ho sakta hai. Adhura task, dimaag mein baar baar kyun ghoome?",
+    "title": "Zeigarnik Effect Psychology",
+    "description": "Unfinished tasks dimaag mein kyun atke rehte hain aur unhe park karne ka simple tareeka.",
+    "tags": ["zeigarnik effect hindi", "focus psychology", "productivity"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Repeat Ka Truth Trap",
+    "script": "Suni hui baat, repeat hoke sach kyun lagti hai? Familiarity, dimaag ko processing easy lagti hai. Par easy feel, evidence hone ka proof nahi. Repeated headline ko source se cross-check karo. Ek claim ke alag independent sources dhoondo. Confidence se pehle, original data dekhna behtar hai. Twist yeh hai: familiarity bas pehchaan ka ehsaas hai. Suni hui baat, repeat hoke sach kyun lagti hai?",
+    "title": "Familiarity Bias Psychology",
+    "description": "Repeated claims familiar lag sakte hain, par sach jaanne ke liye source verify karo.",
+    "tags": ["illusory truth effect hindi", "media literacy", "critical thinking"],
+    "channelNiche": "psychology_hindi"
+  },
+  {
+    "hook": "Feeling Fact Nahi",
+    "script": "Ghabrahat mehsoos ho, toh danger pakka nahi hota. Emotion real hai, par uska signal incomplete ho sakta hai. Dimaag feeling ko fact bana deta hai. Ruko, body ka alarm kya kehna chahta hai? Evidence dekho, phir ek calm next step chuno. Har uneasy moment, warning ya prediction nahi hota. Twist yeh hai: feeling suno, par steering mat do. Ghabrahat mehsoos ho, toh danger pakka nahi hota.",
+    "title": "Emotion vs Fact Psychology",
+    "description": "Emotional reasoning ko samjho: feeling real hoti hai, par hamesha poora evidence nahi.",
+    "tags": ["emotional reasoning hindi", "feelings and facts", "self awareness"],
     "channelNiche": "psychology_hindi"
   },
   {
     "hook": "Ehsaan Ka Pressure",
-    "script": "Ehsaan ka pressure tumhari choice rok sakta hai. Koi chhoti favor ke baad tumhe turant badle mein kuch dene ka pressure mehsoos ho sakta hai; ise reciprocity norm kehte hain. Shukriya kehna achha hai, par har gift tum par karz nahi banata; apni boundary aur situation dono dekho. Choice tab fair hoti hai jab haan dil se aaye. Ehsaan ka pressure tumhari choice rok sakta hai.",
-    "title": "Favor Ke Baad Ka Pressure",
-    "description": "Reciprocity, social pressure, aur apni choice ko samajhne ka psychology fact.",
-    "tags": ["reciprocity psychology hindi", "social pressure", "decision making hindi"],
+    "script": "Free favor ke baad, tum par karz kyun lagta? Reciprocity norm, badla dene ki social expectation hai. Shukriya kehna, turant haan bolne jaisa nahi. Gift aur pressure ko alag socho. Tumhari choice, boundary ke saath bhi reh sakti hai. Pehle poochho, kya main sach mein yeh chahta hoon? Twist yeh hai: ehsaan tumhari marzi kharid nahi sakta. Free favor ke baad, tum par karz kyun lagta?",
+    "title": "Reciprocity Psychology",
+    "description": "Social pressure aur reciprocity ko samjho, bina apni choice aur boundaries bhoolay.",
+    "tags": ["reciprocity psychology hindi", "social pressure", "healthy boundaries"],
     "channelNiche": "psychology_hindi"
   },
   {
-    "hook": "Cue Se Aadat Banti",
-    "script": "Aadat aksar ek chhote cue se shuru hoti hai. Phone ki ping, desk ka samaan, ya din ka ek fixed waqt tumhe kisi routine ki yaad dila sakta hai. Cue ko samjho, phir environment badlo: distraction door rakho aur useful action ko easy banao. Chhota repeatable step consistency ko support karta hai. Aadat aksar ek chhote cue se shuru hoti hai.",
-    "title": "Aadat Ka Pehla Cue",
-    "description": "Habit cues aur environment design ko samajhne ka simple success mindset tip.",
-    "tags": ["habit psychology hindi", "habit cues", "success mindset hindi"],
-    "channelNiche": "psychology_hindi"
-  },
-  {
-    "hook": "Group Hamesha Sahi",
-    "script": "Log kabhi dusron ko dekh kar faisla lete hain. Jab situation unclear ho, hum dekhte hain group kya kar raha hai; social proof ek shortcut hai, lekin hamesha sahi jawab nahi. Trend ko dekhne ke baad apni zarurat, source aur evidence bhi check karo. Popular hona proof nahi, bas ek clue hai. Log kabhi dusron ko dekh kar faisla lete hain.",
-    "title": "Social Proof Par Bharosa?",
-    "description": "Social proof aur group behavior ko critically samajhne ki psychology.",
-    "tags": ["social proof hindi", "group behavior", "critical thinking hindi"],
-    "channelNiche": "psychology_hindi"
-  },
-  {
-    "hook": "Galti Se Seekho",
-    "script": "Galti tumhari pehchaan nahi hoti. Jab tum feedback ko information samajhte ho, skill improve karne ke liye naya step chun sakte ho; result ki guarantee nahi hoti. Ek specific practice chuno, progress note karo, aur zarurat par apna tareeka badlo. Seekhna tab aage badhta hai jab tum koshish ko honestly review karte ho. Galti tumhari pehchaan nahi hoti.",
-    "title": "Galti Se Seekhne Ka Tareeka",
-    "description": "Feedback, practice, aur learning mindset par ek grounded psychology insight.",
-    "tags": ["learning mindset hindi", "feedback psychology", "skill improvement"],
-    "channelNiche": "psychology_hindi"
-  },
-  {
-    "hook": "Yaad Ka Asli Test",
-    "script": "Yaad karna padhna dobara dekhna nahi hai. Book band karke khud se sawaal poochna active recall kehlata hai; isse tumhe pata chalta hai ki kaunsa idea samajh aaya aur kya revise karna hai. Jawab check karo, galti se ek clue lo, phir kuch waqt baad dobara recall karo. Chhota test learning ka sachcha mirror ban sakta hai. Yaad karna padhna dobara dekhna nahi hai.",
-    "title": "Active Recall Ka Learning Trick",
-    "description": "Active recall aur effective learning ka ek simple study psychology tip.",
-    "tags": ["active recall hindi", "study psychology", "learning techniques"],
+    "hook": "Feedback Ka Naya Angle",
+    "script": "Galti tumhari identity par sawaal kyun uthati hai? Par mistake, tumhari poori ability define nahi karti. Specific feedback, agla practice step dikhata hai. Vague shame bas energy leti, direction nahi deti. Ek skill chuno, chhota experiment karke dekho. Result note karo, phir method ko adjust karo. Twist yeh hai: improvement ko perfect start nahi chahiye. Galti tumhari identity par sawaal kyun uthati hai?",
+    "title": "Feedback Mindset Psychology",
+    "description": "Galti ko identity nahi, feedback aur agle practice step ke roop mein dekho.",
+    "tags": ["growth mindset hindi", "feedback psychology", "learning habits"],
     "channelNiche": "psychology_hindi"
   }
 ]

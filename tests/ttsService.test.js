@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   createGeminiTtsRequest,
   generateEdgeTtsVoiceoverWithRetry,
+  prepareEdgeTtsText,
   shouldFallbackToEdgeTts,
 } from '../services/ttsService.js';
 
@@ -18,18 +19,41 @@ test('Gemini TTS request uses the audio Interactions API input shape', () => {
           text: 'नमस्ते, यह एक कहानी है।',
           annotations: [{
             type: 'speech_metadata',
-            speaker: 'Narrator',
-            style: 'clear, natural Hindi narration',
+            style: 'energetic, expressive Hindi/Hinglish storytelling; warm and conversational, with varied pacing, dramatic pauses, and clear emphasis on the curiosity hook and twist',
           }],
         }],
       }],
       response_format: { type: 'audio' },
       generation_config: {
-        speech_config: {
-          speakers: [{ speaker: 'Narrator', voice: 'Kore' }],
-        },
+        speech_config: [{ voice: 'Kore' }],
       },
     },
+  );
+});
+
+test('Gemini 2.5 Flash TTS uses the GenerateContent single-voice audio config', () => {
+  assert.deepEqual(
+    createGeminiTtsRequest('gemini-2.5-flash-preview-tts', 'नमस्ते, यह एक कहानी है।', 'Charon'),
+    {
+      model: 'gemini-2.5-flash-preview-tts',
+      contents: [{ parts: [{ text: 'नमस्ते, यह एक कहानी है।' }] }],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Charon' },
+          },
+        },
+        systemInstruction: 'Speak the supplied Hindi or Hinglish narration in a lively, expressive, conversational storytelling voice. Vary pace naturally, emphasize curiosity and the final reveal, and keep every spoken word clear.',
+      },
+    },
+  );
+});
+
+test('Edge TTS input escapes narration and inserts natural sentence pauses', () => {
+  assert.equal(
+    prepareEdgeTtsText('Ruko! A < B & C, phir bolo.'),
+    'Ruko! <break time="240ms"/> A &lt; B &amp; C, <break time="110ms"/> phir bolo. <break time="240ms"/>',
   );
 });
 

@@ -18,6 +18,7 @@ const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const executeFile = promisify(execFile);
 const EDGE_TTS_VOICE = 'hi-IN-MadhurNeural';
+const EDGE_TTS_PROSODY = { rate: '+8%', pitch: '+3Hz' };
 
 function providerError(error) {
   const status = getGeminiErrorStatus(error);
@@ -59,11 +60,21 @@ function isEarlyEdgeTtsStreamClose(error) {
   return false;
 }
 
+export function prepareEdgeTtsText(spokenText) {
+  return spokenText.replace(/[&<>.!?।,;:]/gu, (character) => {
+    if (character === '&') return '&amp;';
+    if (character === '<') return '&lt;';
+    if (character === '>') return '&gt;';
+    const pause = '.!?।'.includes(character) ? '240ms' : '110ms';
+    return `${character} <break time="${pause}"/>`;
+  });
+}
+
 async function generateEdgeTtsVoiceover(spokenText, outputPath) {
   const edgeTts = new MsEdgeTTS({ connectionTimeoutMs: 10000, synthesisTimeoutMs: 60000 });
   try {
     await edgeTts.setMetadata(EDGE_TTS_VOICE, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-    const { audioStream } = edgeTts.toStream(spokenText);
+    const { audioStream } = edgeTts.toStream(prepareEdgeTtsText(spokenText), EDGE_TTS_PROSODY);
     await pipeline(audioStream, createWriteStream(outputPath));
     const output = await stat(outputPath);
     if (!output.isFile() || output.size === 0) {
@@ -93,6 +104,22 @@ export async function generateEdgeTtsVoiceoverWithRetry(
 }
 
 export function createGeminiTtsRequest(model, spokenText, voiceName = 'Puck') {
+  if (model === 'gemini-2.5-flash-preview-tts') {
+    return {
+      model,
+      contents: [{ parts: [{ text: spokenText }] }],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName },
+          },
+        },
+        systemInstruction: 'Speak the supplied Hindi or Hinglish narration in a lively, expressive, conversational storytelling voice. Vary pace naturally, emphasize curiosity and the final reveal, and keep every spoken word clear.',
+      },
+    };
+  }
+
   return {
     model,
     input: [{
@@ -102,16 +129,13 @@ export function createGeminiTtsRequest(model, spokenText, voiceName = 'Puck') {
         text: spokenText,
         annotations: [{
           type: 'speech_metadata',
-          speaker: 'Narrator',
-          style: 'clear, natural Hindi narration',
+          style: 'energetic, expressive Hindi/Hinglish storytelling; warm and conversational, with varied pacing, dramatic pauses, and clear emphasis on the curiosity hook and twist',
         }],
       }],
     }],
     response_format: { type: 'audio' },
     generation_config: {
-      speech_config: {
-        speakers: [{ speaker: 'Narrator', voice: voiceName }],
-      },
+      speech_config: [{ voice: voiceName }],
     },
   };
 }
@@ -141,11 +165,14 @@ export async function generateVoiceover(text, outputPath) {
             retryOptions: { attempts: 1 },
           },
         });
-        return client.interactions.create(createGeminiTtsRequest(
+        const request = createGeminiTtsRequest(
           model,
           spokenText,
           process.env.GEMINI_TTS_VOICE || 'Puck',
-        ));
+        );
+        return model === 'gemini-2.5-flash-preview-tts'
+          ? client.models.generateContent(request)
+          : client.interactions.create(request);
       },
     }));
   } catch (error) {
@@ -166,12 +193,16 @@ export async function generateVoiceover(text, outputPath) {
     }
   }
 
-  const audio = response.output_audio;
+  const audio = response.output_audio ?? response.candidates
+    ?.flatMap((candidate) => candidate.content?.parts ?? [])
+    .map((part) => part.inlineData)
+    .find((inlineData) => typeof inlineData?.data === 'string');
   if (!audio?.data) {
     throw new Error('Gemini did not return usable voiceover audio.');
   }
 
-  const mimeType = (audio.mime_type || 'audio/wav').toLowerCase();
+  const rawMimeType = audio.mime_type || audio.mimeType || 'audio/wav';
+  const mimeType = rawMimeType.toLowerCase();
   const extension = mimeType.startsWith('audio/wav')
     ? '.wav'
     : mimeType.startsWith('audio/pcm') || mimeType.startsWith('audio/l16')
@@ -180,7 +211,7 @@ export async function generateVoiceover(text, outputPath) {
         ? '.mp3'
         : null;
   if (!extension) {
-    throw new Error(`Gemini returned an unsupported voiceover format: ${audio.mimeType}.`);
+    throw new Error(`Gemini returned an unsupported voiceover format: ${rawMimeType}.`);
   }
 
   await mkdir(TEMP_DIRECTORY, { recursive: true });

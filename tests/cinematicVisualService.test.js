@@ -16,6 +16,7 @@ import {
   createNarrationSegments,
   createVectorSceneFrames,
   drawCartoonCharacter,
+  drawStoryAtmosphere,
   drawStoryEnvironment,
   drawStoryProp,
   normalizeHookText,
@@ -172,6 +173,14 @@ test('cartoon rig draws all supported expressions, gestures, story environments,
       time: index,
     });
   }
+  drawStoryAtmosphere(drawingContext, {
+    kind: 'focus_rings',
+    x: 360,
+    y: 590,
+    radius: 210,
+    accent: '#F2C66D',
+    time: 1.5,
+  });
   const pixels = drawingContext.getImageData(0, 0, canvas.width, canvas.height).data;
   assert.ok(pixels.some((value, index) => index % 4 === 3 && value > 0));
 });
@@ -269,6 +278,7 @@ test('Gemini scenes can call the bounded cartoon rig from the restricted VM', as
   generated[0].code = [
     "if (rig.drawCartoonCharacter['con' + 'structor'] !== undefined) throw 'host function leaked';",
     "rig.drawStoryEnvironment(ctx, {kind: 'mind_room', time: t});",
+    "rig.drawStoryAtmosphere(ctx, {kind: 'light_rays', x: 350, y: 540, radius: 380, accent: '#F2C66D', time: t});",
     "rig.drawStoryProp(ctx, {kind: 'glowing_phone', x: 470, y: 610, scale: 0.55, time: t});",
     "rig.drawCartoonCharacter(ctx, {x: 250, groundY: 850, emotion: 'realization', action: 'pointing', gazeX: 5, time: t});",
   ].join('\n');

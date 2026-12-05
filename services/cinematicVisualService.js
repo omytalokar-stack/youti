@@ -704,7 +704,7 @@ const PROP_KINDS = new Set([
 const RIG_OPTION_KEYS = new Set([
   'kind', 'x', 'y', 'groundY', 'scale', 'facing', 'gazeX', 'gazeY',
   'emotion', 'action', 'skin', 'hair', 'jacket', 'accent', 'secondary',
-  'time', 'progress', 'focusX', 'focusY',
+  'time', 'progress', 'focusX', 'focusY', 'radius',
 ]);
 
 function readRigOptions(options) {
@@ -740,6 +740,58 @@ function rigGlow(ctx, x, y, radius, color, alpha = 0.3) {
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fill();
+}
+
+export function drawStoryAtmosphere(ctx, options = {}) {
+  const opts = readRigOptions(options);
+  const kind = ['light_rays', 'particles', 'focus_rings'].includes(opts.kind)
+    ? opts.kind
+    : 'particles';
+  const x = clamp(safeNumber(opts.x, WIDTH / 2), SAFE_ZONE.x, SAFE_ZONE.x + SAFE_ZONE.width);
+  const y = clamp(safeNumber(opts.y, SAFE_ZONE.y + SAFE_ZONE.height / 2), SAFE_ZONE.y, SAFE_ZONE.y + SAFE_ZONE.height);
+  const radius = clamp(safeNumber(opts.radius, 280), 80, 460);
+  const accent = rigColor(opts.accent, '#F2C66D');
+  const secondary = rigColor(opts.secondary, '#79C5EE');
+  const time = safeNumber(opts.time);
+
+  ctx.save();
+  if (kind === 'light_rays') {
+    for (let ray = 0; ray < 9; ray += 1) {
+      const angle = -Math.PI * 0.88 + ray * Math.PI * 0.22 + Math.sin(time * 0.35 + ray) * 0.035;
+      const spread = 0.09 + Math.sin(time * 0.8 + ray) * 0.025;
+      ctx.globalAlpha = 0.1 + (ray % 3) * 0.025;
+      ctx.fillStyle = ray % 2 ? secondary : accent;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(angle - spread) * radius, y + Math.sin(angle - spread) * radius);
+      ctx.lineTo(x + Math.cos(angle + spread) * radius, y + Math.sin(angle + spread) * radius);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (kind === 'focus_rings') {
+    for (let ring = 0; ring < 4; ring += 1) {
+      const ringRadius = radius * (0.34 + ring * 0.19) + Math.sin(time * 1.8 + ring) * 6;
+      ctx.globalAlpha = 0.48 - ring * 0.09;
+      ctx.strokeStyle = ring % 2 ? secondary : accent;
+      ctx.lineWidth = 3 + (3 - ring);
+      ctx.beginPath();
+      ctx.ellipse(x, y, ringRadius, ringRadius * 0.72, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    for (let particle = 0; particle < 24; particle += 1) {
+      const offsetX = (particle * 73 + Math.sin(time * 1.3 + particle) * 34 + WIDTH * 2) % WIDTH;
+      const offsetY = (particle * 97 + Math.cos(time * 1.1 + particle) * 26 + SAFE_ZONE.height * 2) % SAFE_ZONE.height;
+      const particleX = SAFE_ZONE.x + offsetX;
+      const particleY = SAFE_ZONE.y + offsetY;
+      ctx.globalAlpha = 0.28 + (Math.sin(time * 2 + particle) + 1) * 0.2;
+      ctx.fillStyle = particle % 3 ? accent : secondary;
+      ctx.beginPath();
+      ctx.arc(particleX, particleY, 1.5 + (particle % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 export function drawCartoonCharacter(ctx, options = {}) {
@@ -1204,6 +1256,7 @@ function createRigFacade(canvasFacade) {
     drawCartoonCharacter,
     drawStoryEnvironment,
     drawStoryProp,
+    drawStoryAtmosphere,
   };
   for (const [name, draw] of Object.entries(helpers)) {
     Object.defineProperty(rig, name, {

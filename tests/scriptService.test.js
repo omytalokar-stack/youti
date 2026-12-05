@@ -100,13 +100,22 @@ test('fallback selection excludes the last five saved scripts and recent video t
   assert.notEqual(notRecentlyPublished.title, publishedTitle);
 });
 
-test('every configured fallback script targets 55 to 70 spoken words', async () => {
+test('every configured fallback is a short, looping psychology story', async () => {
   const fallbackScripts = JSON.parse(await readFile(new URL('../config/fallbackScripts.json', import.meta.url), 'utf8'));
 
   assert.ok(fallbackScripts.length >= 20);
-  assert.ok(fallbackScripts.every(({ script }) => {
+  assert.ok(fallbackScripts.every(({ script, channelNiche }) => {
     const wordCount = countSpokenWords(script);
-    return wordCount >= 55 && wordCount <= 70;
+    const sentences = script.match(/[^.!?।]+[.!?।]?/gu)?.map((sentence) => sentence.trim()) ?? [];
+    return channelNiche === 'psychology_hindi' &&
+      wordCount >= 58 &&
+      wordCount <= 67 &&
+      sentences.length >= 8 &&
+      sentences.every((sentence) => {
+        const sentenceWords = countSpokenWords(sentence);
+        return sentenceWords >= 6 && sentenceWords <= 10;
+      }) &&
+      sentences.at(-1) === sentences[0];
   }));
   assert.ok(fallbackScripts.every(({ hook }) => {
     const words = hook.trim().split(/\s+/u);
