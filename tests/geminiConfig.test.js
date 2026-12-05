@@ -89,6 +89,13 @@ test('Gemini text models use the primary cascade and support an environment over
 
     process.env.GEMINI_TEXT_MODELS = 'custom-fast, custom-safe,custom-fast';
     assert.deepEqual(getGeminiTextModels(), ['custom-fast', 'custom-safe']);
+
+    process.env.GEMINI_TEXT_MODELS = 'gemini-3.8-flash, custom-fast, gemini-3.5-flash-lite';
+    assert.deepEqual(getGeminiTextModels(), [
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'custom-fast',
+    ]);
   } finally {
     if (previous === undefined) delete process.env.GEMINI_TEXT_MODELS;
     else process.env.GEMINI_TEXT_MODELS = previous;

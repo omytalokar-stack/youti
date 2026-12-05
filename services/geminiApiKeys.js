@@ -34,9 +34,20 @@ export function getGeminiTextModels() {
     .split(',')
     .map((model) => model.trim())
     .filter(Boolean);
-  return configuredModels.length
-    ? [...new Set(configuredModels)]
-    : [...DEFAULT_TEXT_MODELS];
+  if (!configuredModels.length) return [...DEFAULT_TEXT_MODELS];
+
+  const uniqueModels = [...new Set(configuredModels)];
+  if (
+    uniqueModels.includes(DEFAULT_TEXT_MODELS[0]) &&
+    uniqueModels.includes(DEFAULT_TEXT_MODELS[1])
+  ) {
+    return [
+      DEFAULT_TEXT_MODELS[0],
+      DEFAULT_TEXT_MODELS[1],
+      ...uniqueModels.filter((model) => !DEFAULT_TEXT_MODELS.includes(model)),
+    ];
+  }
+  return uniqueModels;
 }
 
 export function getGeminiApiKeys() {
