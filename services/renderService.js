@@ -586,6 +586,7 @@ export async function renderShort({
   await mkdir(path.dirname(outputPath), { recursive: true });
   const visualWorkDirectory = await mkdtemp(path.join(TEMP_DIRECTORY, 'cinematic-'));
   let hookTextPath;
+  let renderCompleted = false;
   const generatedAudioPaths = [];
 
   try {
@@ -725,12 +726,14 @@ export async function renderShort({
         `Rendered video duration (${durationSeconds.toFixed(2)}s) differs from voiceover duration (${voiceDurationSeconds.toFixed(2)}s) by more than 0.3 seconds.`,
       );
     }
+    renderCompleted = true;
     return { outputPath, durationSeconds, visualMode: visuals.visualMode };
   } finally {
     await Promise.all([
       rm(visualWorkDirectory, { recursive: true, force: true }),
       ...(hookTextPath ? [rm(hookTextPath, { force: true })] : []),
       ...generatedAudioPaths.map((filePath) => rm(filePath, { force: true })),
+      ...(!renderCompleted ? [rm(outputPath, { force: true })] : []),
     ]);
   }
 }

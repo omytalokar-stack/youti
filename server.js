@@ -10,6 +10,7 @@ import brainRoutes from './routes/brainRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
 import youtubeRoutes from './routes/youtubeRoutes.js';
 import { startAutomationScheduler, stopAutomationScheduler } from './services/schedulerService.js';
+import { purgeExpiredTempFiles } from './services/tempFileCleanupService.js';
 
 const app = express();
 const configuredOrigins = process.env.FRONTEND_URL
@@ -69,6 +70,7 @@ app.use((error, req, res, next) => {
 
 async function startServer() {
   await connectDB();
+  await purgeExpiredTempFiles();
   startAutomationScheduler();
   const port = Number(process.env.PORT) || 5000;
   const server = app.listen(port, () => {
