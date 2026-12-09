@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Brain, CheckCircle2, Globe, LoaderCircle, Lock, Plus, Sparkles, ToggleLeft, ToggleRight } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { MistakeLog, ProvenTactic } from '../../types';
+import { apiRequest } from '../../services/api';
+import { AutomationDiagnostic, MistakeLog, ProvenTactic } from '../../types';
 
 export const AgentBrain: React.FC = () => {
   const {
@@ -31,6 +32,36 @@ export const AgentBrain: React.FC = () => {
   const [issue, setIssue] = useState('');
   const [retentionDropAt, setRetentionDropAt] = useState('');
   const [ruleUpdated, setRuleUpdated] = useState('');
+  const [automationDiagnostic, setAutomationDiagnostic] = useState<AutomationDiagnostic | null>(null);
+  const [automationDiagnosticError, setAutomationDiagnosticError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadAutomationDiagnostic = async () => {
+      try {
+        const health = await apiRequest<{
+          automation?: { channels?: AutomationDiagnostic[] };
+        }>('/health');
+        const diagnostic = health.automation?.channels?.find(
+          (item) => item.channelId === channel?.channelId,
+        ) || null;
+        if (active) {
+          setAutomationDiagnostic(diagnostic);
+          setAutomationDiagnosticError(null);
+        }
+      } catch (error) {
+        if (active) {
+          setAutomationDiagnosticError(error instanceof Error ? error.message : 'Could not load automation diagnostics.');
+        }
+      }
+    };
+    void loadAutomationDiagnostic();
+    const intervalId = window.setInterval(() => void loadAutomationDiagnostic(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [channel?.channelId]);
 
   const saveTactic = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -142,6 +173,31 @@ export const AgentBrain: React.FC = () => {
             <p className="text-xs text-slate-500">Last published</p><p className="mt-1 font-semibold">{lastAutonomousRun ? new Date(lastAutonomousRun).toLocaleString() : 'Not run yet'}</p>
           </div>
         </div>
+      )}
+
+      {channel && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#282a2c] dark:bg-[#1a1b1e]">
+          <h2 className="font-semibold text-slate-900 dark:text-white">Daily automation</h2>
+          {automationDiagnosticError ? (
+            <p role="alert" className="mt-2 text-sm text-rose-600 dark:text-rose-400">{automationDiagnosticError}</p>
+          ) : automationDiagnostic ? (
+            <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+              <p><span className="text-slate-500">Today:</span> <strong className="capitalize">{automationDiagnostic.todayStatus}</strong></p>
+              <p><span className="text-slate-500">Last successful cycle:</span> <strong>{automationDiagnostic.lastAutoUploadDate || 'None recorded'}</strong></p>
+              {automationDiagnostic.missedReason && (
+                <p className="sm:col-span-2"><span className="text-slate-500">Missed-run diagnosis:</span> {automationDiagnostic.missedReason}</p>
+              )}
+              {automationDiagnostic.lastError && (
+                <p className="sm:col-span-2"><span className="text-slate-500">Last error:</span> {automationDiagnostic.lastError}</p>
+              )}
+              {automationDiagnostic.nextRetryAt && (
+                <p><span className="text-slate-500">Next retry:</span> {new Date(automationDiagnostic.nextRetryAt).toLocaleString()}</p>
+              )}
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-slate-500">No automation state is available for this channel.</p>
+          )}
+        </section>
       )}
 
       {publishedShort && (

@@ -16,6 +16,10 @@ function getLocalDate({ year, month, day }) {
   return `${year}-${month}-${day}`;
 }
 
+export function getScheduleLocalDate(now, timezone) {
+  return getLocalDate(localDateParts(now, timezone));
+}
+
 export function getScheduleCycleDate(now, timezone, startHour, activeCycleDate, lastSuccessfulCycleDate) {
   const parts = localDateParts(now, timezone);
   const today = getLocalDate(parts);
@@ -28,10 +32,43 @@ export function getScheduleCycleDate(now, timezone, startHour, activeCycleDate, 
   return null;
 }
 
+export function getMissedRunReason(state, cycleDate) {
+  if (state?.lastRunStatus === 'failed' && state.lastRunError) {
+    const failedStep = state.lastRunStep ? ` during ${state.lastRunStep}` : '';
+    return `The previous attempt${failedStep} failed: ${state.lastRunError}`;
+  }
+  if (state?.lastRunStatus === 'running') {
+    const runningStep = state.lastRunStep ? ` at ${state.lastRunStep}` : '';
+    return `The previous attempt was left running${runningStep} without recording success.`;
+  }
+  return `No attempt was recorded for scheduled cycle ${cycleDate}; the instance may have been asleep/offline or no external trigger reached it.`;
+}
+
+export function getTodayAutomationStatus(now, timezone, startHour, today, state) {
+  if (state?.lastSuccessfulCycleDate === today) {
+    return 'uploaded';
+  }
+  const currentHour = Number(localDateParts(now, timezone).hour);
+  if (currentHour < startHour) {
+    return 'scheduled';
+  }
+  if (state?.lastRunStatus === 'running'
+    || (state?.lastRunStatus === 'failed' && state.activeCycleDate === today)) {
+    return 'retrying';
+  }
+  return 'pending';
+}
+
 export async function markScheduleCycleSuccessful(channelId, cycleDate) {
   return AutomationScheduleState.findOneAndUpdate(
     { channelId },
-    { $set: { activeCycleDate: cycleDate, lastSuccessfulCycleDate: cycleDate } },
+    {
+      $set: {
+        activeCycleDate: cycleDate,
+        lastSuccessfulCycleDate: cycleDate,
+        nextRetryAt: null,
+      },
+    },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   );
 }
@@ -41,6 +78,8 @@ export async function recordAutomationRun(channelId, {
   step = '',
   error = '',
   cycleDate,
+  lastMissedReason,
+  nextRetryAt,
 }) {
   const safeError = String(error)
     .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
@@ -56,6 +95,12 @@ export async function recordAutomationRun(channelId, {
   };
   if (cycleDate) {
     $set.activeCycleDate = cycleDate;
+  }
+  if (lastMissedReason !== undefined) {
+    $set.lastMissedReason = lastMissedReason;
+  }
+  if (nextRetryAt !== undefined) {
+    $set.nextRetryAt = nextRetryAt;
   }
   return AutomationScheduleState.findOneAndUpdate(
     { channelId },

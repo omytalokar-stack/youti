@@ -13,6 +13,8 @@ const automationScheduleStateSchema = new mongoose.Schema(
     },
     lastRunStep: { type: String, default: '' },
     lastRunError: { type: String, default: '' },
+    lastMissedReason: { type: String, default: '' },
+    nextRetryAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

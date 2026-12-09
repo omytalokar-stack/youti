@@ -1,9 +1,13 @@
 import cron from 'node-cron';
 import AutomationScheduleState from '../models/AutomationScheduleState.js';
 import YouTubeCredential from '../models/YouTubeCredential.js';
+import BrainMemory from '../models/BrainMemory.js';
 import { publishAutomatedShort } from './automationService.js';
 import {
+  getMissedRunReason,
   getScheduleCycleDate,
+  getScheduleLocalDate,
+  getTodayAutomationStatus,
   markScheduleCycleSuccessful,
   recordAutomationRun,
 } from './automationScheduleStateService.js';
@@ -16,7 +20,33 @@ const DEFAULT_START_HOUR = 16;
 const CHANNEL_STAGGER_MS = 10 * 60 * 1000;
 let scheduledTask = null;
 let retryTask = null;
-let scheduleInProgress = false;
+let startupCatchUpTimer = null;
+
+export function createCycleGuard() {
+  let inProgress = false;
+  return {
+    run(task) {
+      if (inProgress) {
+        return false;
+      }
+      inProgress = true;
+      void Promise.resolve()
+        .then(task)
+        .catch((error) => {
+          console.error('[automation] Cycle check failed unexpectedly:', error);
+        })
+        .finally(() => {
+          inProgress = false;
+        });
+      return true;
+    },
+    isRunning() {
+      return inProgress;
+    },
+  };
+}
+
+const cycleGuard = createCycleGuard();
 
 export function getNextChannelStartAt(previousStartAt, now = Date.now()) {
   return previousStartAt === null
@@ -28,12 +58,12 @@ function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function getNextRetryAt(now = Date.now()) {
+  const retryIntervalMs = 30 * 60 * 1000;
+  return new Date(Math.ceil((now + 1) / retryIntervalMs) * retryIntervalMs);
+}
+
 async function runScheduledAutomation(timezone, startHour) {
-  if (scheduleInProgress) {
-    console.warn('[automation] Skipping because a cycle check is already in progress in this process.');
-    return;
-  }
-  scheduleInProgress = true;
   let previousChannelStartedAt = null;
   try {
     console.info('[automation] Cycle check: loading connected channels.');
@@ -60,6 +90,13 @@ async function runScheduledAutomation(timezone, startHour) {
           continue;
         }
         console.info(`[automation] Cycle check: channel ${channelId} has a pending cycle for ${cycleDate}.`);
+        const missedReason = getMissedRunReason(scheduleState, cycleDate);
+        await AutomationScheduleState.findOneAndUpdate(
+          { channelId },
+          { $set: { lastMissedReason: missedReason } },
+          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+        );
+        console.warn(`[automation] Catch-up for channel ${channelId}: ${missedReason}`);
 
         const nextChannelStartAt = getNextChannelStartAt(previousChannelStartedAt);
         await delay(Math.max(0, nextChannelStartAt - Date.now()));
@@ -90,6 +127,7 @@ async function runScheduledAutomation(timezone, startHour) {
           status: 'running',
           step: 'publishing',
           cycleDate,
+          nextRetryAt: null,
         });
 
         step = 'publishing';
@@ -102,6 +140,7 @@ async function runScheduledAutomation(timezone, startHour) {
           await recordAutomationRun(channelId, {
             status: 'succeeded',
             step: 'completed',
+            nextRetryAt: null,
           });
         } catch (error) {
           console.error(`[automation] Upload succeeded for channel ${channelId}, but run status could not be saved:`, error);
@@ -116,6 +155,7 @@ async function runScheduledAutomation(timezone, startHour) {
             step: failureStep,
             error: error.message,
             cycleDate,
+            nextRetryAt: getNextRetryAt(),
           });
         } catch (statusError) {
           console.error(`[automation] Could not persist the failed cycle status for channel ${channelId}:`, statusError);
@@ -130,19 +170,58 @@ async function runScheduledAutomation(timezone, startHour) {
     }
   } catch (error) {
     console.error('[automation] Scheduled channel scan failed:', error);
-  } finally {
-    scheduleInProgress = false;
   }
 }
 
 export function triggerAutomationCycle() {
   const timezone = process.env.AUTOMATION_TIMEZONE?.trim() || DEFAULT_TIMEZONE;
   const startHour = Number(process.env.AUTOMATION_START_HOUR ?? DEFAULT_START_HOUR);
-  if (scheduleInProgress) {
-    return false;
+  return cycleGuard.run(() => runScheduledAutomation(timezone, startHour));
+}
+
+export function isAutomationSchedulingEnabled() {
+  const configuredSchedule = process.env.AUTOMATION_CRON?.trim().toLowerCase();
+  return configuredSchedule !== 'off' && configuredSchedule !== 'disabled';
+}
+
+export async function getAutomationDiagnostics(now = new Date()) {
+  const timezone = process.env.AUTOMATION_TIMEZONE?.trim() || DEFAULT_TIMEZONE;
+  const startHour = Number(process.env.AUTOMATION_START_HOUR ?? DEFAULT_START_HOUR);
+  const today = getScheduleLocalDate(now, timezone);
+  const channelIds = (await YouTubeCredential.distinct('channelId')).sort();
+  if (!channelIds.length) {
+    return [];
   }
-  void runScheduledAutomation(timezone, startHour);
-  return true;
+  const [states, memories] = await Promise.all([
+    AutomationScheduleState.find({ channelId: { $in: channelIds } })
+      .select('channelId activeCycleDate lastSuccessfulCycleDate lastRunAt lastRunStatus lastRunStep lastRunError lastMissedReason nextRetryAt')
+      .lean(),
+    BrainMemory.find({ channelId: { $in: channelIds } })
+      .select('channelId publishPrivacy')
+      .lean(),
+  ]);
+  const stateByChannel = new Map(states.map((state) => [state.channelId, state]));
+  const memoryByChannel = new Map(memories.map((memory) => [memory.channelId, memory]));
+  return channelIds.map((channelId) => {
+    const state = stateByChannel.get(channelId);
+    const succeededToday = state?.lastSuccessfulCycleDate === today;
+    const todayStatus = getTodayAutomationStatus(now, timezone, startHour, today, state);
+    const isOverdue = todayStatus === 'pending' || todayStatus === 'retrying';
+    return {
+      channelId,
+      publishPrivacy: memoryByChannel.get(channelId)?.publishPrivacy ?? 'private',
+      lastAutoUploadDate: state?.lastSuccessfulCycleDate || null,
+      todayStatus,
+      missedReason: isOverdue ? state?.lastMissedReason || getMissedRunReason(state, today) : null,
+      lastMissedReason: state?.lastMissedReason || null,
+      lastError: state?.lastRunError || null,
+      lastRunAt: state?.lastRunAt || null,
+      lastRunStatus: state?.lastRunStatus || 'idle',
+      lastRunStep: state?.lastRunStep || '',
+      nextRetryAt: state?.nextRetryAt || null,
+      succeededToday,
+    };
+  });
 }
 
 export function startAutomationScheduler() {
@@ -174,20 +253,29 @@ export function startAutomationScheduler() {
 
   const dailySchedule = `0 ${startHour} * * *`;
   scheduledTask = cron.schedule(dailySchedule, () => {
-    void runScheduledAutomation(timezone, startHour);
+    triggerAutomationCycle();
   }, { timezone });
   retryTask = cron.schedule(RETRY_SCHEDULE, () => {
-    void runScheduledAutomation(timezone, startHour);
+    triggerAutomationCycle();
   }, { timezone });
   console.log(
     `[automation] Public publishing starts daily at ${String(startHour).padStart(2, '0')}:00 in ${timezone} (scheduler: "${dailySchedule}"); retries run every 30 minutes until that cycle succeeds (retry scheduler: "${RETRY_SCHEDULE}").`,
   );
+  startupCatchUpTimer = setTimeout(() => {
+    startupCatchUpTimer = null;
+    triggerAutomationCycle();
+  }, 10_000);
+  startupCatchUpTimer.unref();
   return scheduledTask;
 }
 
 export function stopAutomationScheduler() {
   scheduledTask?.stop();
   retryTask?.stop();
+  if (startupCatchUpTimer) {
+    clearTimeout(startupCatchUpTimer);
+    startupCatchUpTimer = null;
+  }
   scheduledTask = null;
   retryTask = null;
 }

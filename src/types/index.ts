@@ -10,6 +10,21 @@ export interface ConnectedChannel {
   totalVideos: number;
 }
 
+export interface AutomationDiagnostic {
+  channelId: string;
+  publishPrivacy: PublishPrivacy;
+  lastAutoUploadDate: string | null;
+  todayStatus: 'scheduled' | 'pending' | 'retrying' | 'uploaded';
+  missedReason: string | null;
+  lastMissedReason: string | null;
+  lastError: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: 'idle' | 'running' | 'succeeded' | 'failed';
+  lastRunStep: string;
+  nextRetryAt: string | null;
+  succeededToday: boolean;
+}
+
 export interface VideoMetric {
   videoId: string;
   title: string;

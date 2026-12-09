@@ -5,9 +5,9 @@ import morgan from 'morgan';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectDB } from './config/db.js';
-import AutomationScheduleState from './models/AutomationScheduleState.js';
 import automationRoutes from './routes/automationRoutes.js';
 import brainRoutes from './routes/brainRoutes.js';
+import healthRoutes from './routes/healthRoutes.js';
 import youtubeRoutes from './routes/youtubeRoutes.js';
 import { startAutomationScheduler, stopAutomationScheduler } from './services/schedulerService.js';
 
@@ -24,31 +24,6 @@ app.use(cors({
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
-app.get('/api/health', async (req, res, next) => {
-  try {
-    const [latestRun] = await AutomationScheduleState.find({ lastRunAt: { $ne: null } })
-      .select('channelId lastRunAt lastRunStatus lastRunStep lastRunError')
-      .sort({ lastRunAt: -1 })
-      .limit(1)
-      .lean();
-    return res.status(200).json({
-      status: 'ok',
-      uptime: process.uptime(),
-      automation: latestRun
-        ? {
-            channelId: latestRun.channelId,
-            lastRunAt: latestRun.lastRunAt,
-            status: latestRun.lastRunStatus,
-            step: latestRun.lastRunStep,
-            error: latestRun.lastRunError,
-          }
-        : null,
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
-
 app.use('/renders', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.query.download === '1') {
@@ -63,6 +38,7 @@ app.use('/renders', express.static(path.join(process.cwd(), 'renders'), {
 }));
 
 app.use('/api/automation', automationRoutes);
+app.use('/api', healthRoutes);
 app.use('/api/brain', brainRoutes);
 app.use('/api/youtube', youtubeRoutes);
 
