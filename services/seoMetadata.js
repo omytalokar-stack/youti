@@ -127,11 +127,43 @@ function getStorySummaryLines(description, script) {
   ];
 }
 
-export function normalizeSeoMetadata(metadata) {
-  const title = normalizeShortsTitle(metadata.title);
-  const tags = normalizeSeoTags(metadata.tags);
+export function normalizeSeoMetadata(metadata, pangeGuidance = null) {
+  let title = normalizeShortsTitle(metadata.title);
+  const activeExperiment = pangeGuidance?.activeExperiment;
+  const titlePattern = activeExperiment?.variable === 'titlePattern'
+    ? activeExperiment.candidate
+    : pangeGuidance?.mode === 'locked_ecosystem'
+      ? pangeGuidance.winningSeoConfig?.titlePattern
+      : null;
+  if (titlePattern === 'curiosity-question' && !title.replace(/\s+#Shorts$/u, '').endsWith('?')) {
+    title = normalizeShortsTitle(`${title.replace(/\s+#Shorts$/u, '')}?`);
+  }
+  const lockedTags = pangeGuidance?.mode === 'locked_ecosystem'
+    ? pangeGuidance.tagsTemplate
+    : [];
+  const savedTags = Array.isArray(pangeGuidance?.tagsTemplate) ? pangeGuidance.tagsTemplate : [];
+  const experimentTags = activeExperiment?.variable === 'tagSet'
+    ? String(activeExperiment.candidate ?? '').split(',').map((tag) => tag.trim())
+    : [];
+  const tags = normalizeSeoTags(
+    lockedTags.length
+      ? lockedTags
+      : experimentTags.length
+        ? experimentTags
+        : savedTags.length
+          ? savedTags
+          : metadata.tags,
+  );
   const topicTitle = title.replace(/\s+#Shorts$/u, '');
-  const keywordLine = [...new Set([topicTitle, ...tags.slice(0, 4)])].join(' | ');
+  const experimentKeywords = activeExperiment?.variable === 'descriptionKeywords'
+    ? String(activeExperiment.candidate ?? '').split(/[|,]/u).map((keyword) => keyword.trim()).filter(Boolean)
+    : [];
+  const savedDescription = pangeGuidance?.mode === 'locked_ecosystem'
+    ? pangeGuidance.winningSeoConfig?.descriptionTemplate
+    : null;
+  const keywordLine = savedDescription
+    ? String(savedDescription).replace('{title}', topicTitle).replace('{topic keywords}', tags.slice(0, 4).join(' | '))
+    : [...new Set([topicTitle, ...experimentKeywords, ...tags.slice(0, 4)])].join(' | ');
   const summaryLines = getStorySummaryLines(metadata.description, metadata.script);
   return {
     ...metadata,

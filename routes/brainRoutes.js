@@ -8,6 +8,7 @@ import { generateAutomatedShort, generateChatResponse } from '../services/gemini
 import { refreshChannelBrain } from '../services/brainLearningService.js';
 import { fetchRecentVideoTopics } from '../services/scriptService.js';
 import { fetchChannelSummary } from '../services/youtubeService.js';
+import { getPangeSystemStatus } from '../services/pangeSystemService.js';
 
 const router = Router();
 
@@ -25,7 +26,10 @@ router.get('/:channelId', asyncHandler(async (req, res) => {
     { $setOnInsert: { channelId: req.params.channelId } },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   );
-  res.json(memory);
+  res.json({
+    ...memory.toObject(),
+    pangeSystem: await getPangeSystemStatus(req.params.channelId),
+  });
 }));
 
 router.patch('/:channelId', asyncHandler(async (req, res) => {

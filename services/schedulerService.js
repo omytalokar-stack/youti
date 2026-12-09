@@ -2,7 +2,14 @@ import cron from 'node-cron';
 import AutomationScheduleState from '../models/AutomationScheduleState.js';
 import YouTubeCredential from '../models/YouTubeCredential.js';
 import BrainMemory from '../models/BrainMemory.js';
-import { publishAutomatedShort } from './automationService.js';
+import PangeSystemState from '../models/PangeSystemState.js';
+import { publishAutomatedShort, runIfRenderPipelineIdle } from './automationService.js';
+import {
+  getPangeScheduledHourFromState,
+  getPangeScheduledHourIST,
+  PANGE_SCAN_INTERVAL_MS,
+  runPangeCheckpointScan,
+} from './pangeSystemService.js';
 import {
   getMissedRunReason,
   getScheduleCycleDate,
@@ -21,6 +28,7 @@ const CHANNEL_STAGGER_MS = 10 * 60 * 1000;
 let scheduledTask = null;
 let retryTask = null;
 let startupCatchUpTimer = null;
+let lastPangeScanStartedAt = 0;
 
 export function createCycleGuard() {
   let inProgress = false;
@@ -48,6 +56,28 @@ export function createCycleGuard() {
 
 const cycleGuard = createCycleGuard();
 
+function startPangeCheckpointScan() {
+  const now = Date.now();
+  if (now - lastPangeScanStartedAt < PANGE_SCAN_INTERVAL_MS) return false;
+  const scan = runIfRenderPipelineIdle(runPangeCheckpointScan);
+  if (!scan) {
+    console.info('[pange] Checkpoint scan deferred because the render pipeline is busy.');
+    return false;
+  }
+  lastPangeScanStartedAt = now;
+  void scan.then((result) => {
+    if (result?.reason === 'active-publish-lease') lastPangeScanStartedAt = 0;
+  }).catch((error) => {
+    console.error('[pange] Checkpoint scan failed unexpectedly:', error);
+  });
+  return true;
+}
+
+export function triggerPangeCheckpointScan() {
+  if (cycleGuard.isRunning()) return false;
+  return startPangeCheckpointScan();
+}
+
 export function getNextChannelStartAt(previousStartAt, now = Date.now()) {
   return previousStartAt === null
     ? now
@@ -71,18 +101,20 @@ async function runScheduledAutomation(timezone, startHour) {
     for (const channelId of channelIds) {
       let leaseId;
       let cycleDate;
+      let channelStartHour = startHour;
       let step = 'checking-schedule-state';
       try {
         let scheduleState = await AutomationScheduleState.findOne({ channelId });
+        channelStartHour = await getPangeScheduledHourIST(channelId, startHour);
         cycleDate = getScheduleCycleDate(
           new Date(),
           timezone,
-          startHour,
+          channelStartHour,
           scheduleState?.activeCycleDate,
           scheduleState?.lastSuccessfulCycleDate,
         );
         if (!cycleDate) {
-          console.info(`[automation] Skipping because the ${String(startHour).padStart(2, '0')}:00 ${timezone} start time has not arrived for channel ${channelId}.`);
+          console.info(`[automation] Skipping because the ${String(channelStartHour).padStart(2, '0')}:00 ${timezone} start time has not arrived for channel ${channelId}.`);
           continue;
         }
         if (scheduleState?.lastSuccessfulCycleDate === cycleDate) {
@@ -113,7 +145,7 @@ async function runScheduledAutomation(timezone, startHour) {
         cycleDate = getScheduleCycleDate(
           new Date(),
           timezone,
-          startHour,
+          channelStartHour,
           scheduleState?.activeCycleDate,
           scheduleState?.lastSuccessfulCycleDate,
         );
@@ -170,6 +202,8 @@ async function runScheduledAutomation(timezone, startHour) {
     }
   } catch (error) {
     console.error('[automation] Scheduled channel scan failed:', error);
+  } finally {
+    startPangeCheckpointScan();
   }
 }
 
@@ -192,23 +226,30 @@ export async function getAutomationDiagnostics(now = new Date()) {
   if (!channelIds.length) {
     return [];
   }
-  const [states, memories] = await Promise.all([
+  const [states, memories, pangeStates] = await Promise.all([
     AutomationScheduleState.find({ channelId: { $in: channelIds } })
       .select('channelId activeCycleDate lastSuccessfulCycleDate lastRunAt lastRunStatus lastRunStep lastRunError lastMissedReason nextRetryAt')
       .lean(),
     BrainMemory.find({ channelId: { $in: channelIds } })
       .select('channelId publishPrivacy')
       .lean(),
+    PangeSystemState.find({ channelId: { $in: channelIds } })
+      .select('channelId currentActiveLevel savedLevels activeExperiment mode lastCheckpointSummary bestUploadHourIST consecutiveFailures')
+      .lean(),
   ]);
   const stateByChannel = new Map(states.map((state) => [state.channelId, state]));
   const memoryByChannel = new Map(memories.map((memory) => [memory.channelId, memory]));
-  return channelIds.map((channelId) => {
+  const pangeByChannel = new Map(pangeStates.map((state) => [state.channelId, state]));
+  return Promise.all(channelIds.map(async (channelId) => {
     const state = stateByChannel.get(channelId);
+    const pange = pangeByChannel.get(channelId);
+    const channelStartHour = getPangeScheduledHourFromState(pange, startHour);
     const succeededToday = state?.lastSuccessfulCycleDate === today;
-    const todayStatus = getTodayAutomationStatus(now, timezone, startHour, today, state);
+    const todayStatus = getTodayAutomationStatus(now, timezone, channelStartHour, today, state);
     const isOverdue = todayStatus === 'pending' || todayStatus === 'retrying';
     return {
       channelId,
+      scheduledHourIST: channelStartHour,
       publishPrivacy: memoryByChannel.get(channelId)?.publishPrivacy ?? 'private',
       lastAutoUploadDate: state?.lastSuccessfulCycleDate || null,
       todayStatus,
@@ -220,8 +261,17 @@ export async function getAutomationDiagnostics(now = new Date()) {
       lastRunStep: state?.lastRunStep || '',
       nextRetryAt: state?.nextRetryAt || null,
       succeededToday,
+      pangeSystem: {
+        activeLevel: pange?.currentActiveLevel ?? 0,
+        mode: pange?.mode ?? 'experimenting',
+        savedLevelsCount: pange?.savedLevels?.length ?? 0,
+        currentExperiment: pange?.activeExperiment ?? null,
+        lastCheckpointSummary: pange?.lastCheckpointSummary ?? '',
+        bestUploadHourIST: pange?.bestUploadHourIST ?? null,
+        consecutiveFailures: pange?.consecutiveFailures ?? 0,
+      },
     };
-  });
+  }));
 }
 
 export function startAutomationScheduler() {

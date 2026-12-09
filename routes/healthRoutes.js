@@ -4,6 +4,7 @@ import {
   getAutomationDiagnostics,
   isAutomationSchedulingEnabled,
   triggerAutomationCycle,
+  triggerPangeCheckpointScan,
 } from '../services/schedulerService.js';
 
 const router = Router();
@@ -13,6 +14,7 @@ router.get('/health', async (req, res, next) => {
     if (isAutomationSchedulingEnabled()) {
       triggerAutomationCycle();
     }
+    triggerPangeCheckpointScan();
     const [latestRun] = await AutomationScheduleState.find({ lastRunAt: { $ne: null } })
       .select('channelId lastRunAt lastRunStatus lastRunStep lastRunError')
       .sort({ lastRunAt: -1 })

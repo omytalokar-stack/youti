@@ -33,6 +33,8 @@ test('channel learning reuses saved metrics and diagnosis when both providers fa
     diagnose: async () => {
       throw new Error('Gemini unavailable');
     },
+    seedPangeHistory: async () => {},
+    getPangeStrategy: async () => ({ mode: 'experimenting' }),
   });
 
   assert.equal(result.recentVideoMetrics[0].videoId, 'video-1');
@@ -111,6 +113,8 @@ test('channel learning persists top video topics, hook patterns, and keywords fr
         },
       ];
     },
+    seedPangeHistory: async () => {},
+    getPangeStrategy: async () => ({ mode: 'experimenting' }),
   });
 
   assert.deepEqual(memory.winningTopics, [

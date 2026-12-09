@@ -346,6 +346,54 @@ export async function fetchRecentVideoPerformance(channelId) {
   }));
 }
 
+export async function fetchPangeCheckpointMetrics(channelId, videoIds = []) {
+  const selectedIds = [...new Set(videoIds.filter((videoId) => typeof videoId === 'string' && videoId))]
+    .slice(0, 15);
+  if (!selectedIds.length) return [];
+
+  const auth = await getAuthorizedYouTubeClient(channelId);
+  const analytics = google.youtubeAnalytics({ version: 'v2', auth });
+  let response;
+  try {
+    response = await analytics.reports.query({
+      ids: `channel==${channelId}`,
+      startDate: '2005-01-01',
+      endDate: new Date().toISOString().slice(0, 10),
+      metrics: 'views,likes,comments,shares,averageViewDuration,averageViewPercentage',
+      dimensions: 'video',
+      filters: `video==${selectedIds.join(',')}`,
+      maxResults: selectedIds.length,
+      fields: 'columnHeaders(name),rows',
+    });
+  } catch (error) {
+    if (isYouTubeAnalyticsApiDisabled(error)) {
+      const message = 'YouTube Analytics API is disabled for the Google Cloud project used by this app. Enable it in Google Cloud Console, wait a few minutes, then refresh analytics.';
+      const configurationError = new Error(message, { cause: error });
+      configurationError.statusCode = 503;
+      configurationError.publicMessage = message;
+      throw configurationError;
+    }
+    throw error;
+  }
+  return (response.data.rows ?? []).map(([
+    videoId,
+    views,
+    likes,
+    comments,
+    shares,
+    avgViewDuration,
+    avgViewPercentage,
+  ]) => ({
+    videoId,
+    views: toNumber(views),
+    likes: toNumber(likes),
+    comments: toNumber(comments),
+    shares: toNumber(shares),
+    avgViewDuration: toNumber(avgViewDuration),
+    avgViewPercentage: toNumber(avgViewPercentage),
+  }));
+}
+
 export async function fetchVideoCatalog(channelId) {
   const auth = await getAuthorizedYouTubeClient(channelId);
   const youtube = google.youtube({ version: 'v3', auth });

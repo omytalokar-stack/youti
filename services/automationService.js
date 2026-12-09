@@ -13,20 +13,41 @@ import { fetchChannelSummary } from './youtubeService.js';
 import { uploadVideoToYouTube } from './youtubeUploadService.js';
 import { runPreviewStage, runPublishStage } from './publishStage.js';
 import { fetchRecentVideoTopics } from './scriptService.js';
+import { recordPangeVideoUpload } from './pangeSystemService.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMP_DIRECTORY = path.join(PROJECT_ROOT, 'temp');
 const RENDERS_DIRECTORY = path.join(PROJECT_ROOT, 'renders');
 const UPLOAD_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
 let renderQueue = Promise.resolve();
+let renderQueuePending = 0;
+let renderQueueActive = false;
 
 export function withSequentialRenderLock(task) {
   if (typeof task !== 'function') {
     throw new TypeError('A task function is required for the sequential render lock.');
   }
-  const result = renderQueue.then(task);
+  renderQueuePending += 1;
+  const result = renderQueue.then(async () => {
+    renderQueuePending -= 1;
+    renderQueueActive = true;
+    try {
+      return await task();
+    } finally {
+      renderQueueActive = false;
+    }
+  });
   renderQueue = result.then(() => undefined, () => undefined);
   return result;
+}
+
+export function isRenderPipelineBusy() {
+  return renderQueueActive || renderQueuePending > 0;
+}
+
+export function runIfRenderPipelineIdle(task) {
+  if (isRenderPipelineBusy()) return null;
+  return withSequentialRenderLock(task);
 }
 
 async function renderAutomatedShort(channelId, runStage = runPublishStage) {
@@ -66,7 +87,7 @@ async function renderAutomatedShort(channelId, runStage = runPublishStage) {
       subtitleBeats: generated.subtitleBeats,
       outputPath: renderPath,
     }));
-    return { memory, generated, rendered, learningWarning };
+    return { memory, generated, rendered, learningWarning, pangeStrategy: learning.pangeSystem };
   } catch (error) {
     pipelineError = error;
     throw error;
@@ -113,45 +134,65 @@ export async function publishAutomatedShort(channelId) {
       throw error;
     }
 
-    const { memory, generated, rendered, learningWarning } = await renderAutomatedShort(channelId);
-    const publishPrivacy = memory.publishPrivacy ?? 'private';
-    const uploaded = await runPublishStage('uploading-to-youtube', () => uploadVideoToYouTube(channelId, {
-      filePath: rendered.outputPath,
-      title: generated.title,
-      description: generated.description,
-      tags: generated.tags,
-    }, { privacyStatus: publishPrivacy }));
+    let renderedOutputPath;
+    try {
+      const { memory, generated, rendered, learningWarning, pangeStrategy } = await renderAutomatedShort(channelId);
+      renderedOutputPath = rendered.outputPath;
+      const publishPrivacy = memory.publishPrivacy ?? 'private';
+      const uploaded = await runPublishStage('uploading-to-youtube', () => uploadVideoToYouTube(channelId, {
+        filePath: rendered.outputPath,
+        title: generated.title,
+        description: generated.description,
+        tags: generated.tags,
+      }, { privacyStatus: publishPrivacy }));
 
-    await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
-      { channelId, videoId: uploaded.videoId },
-      {
-        $set: {
-          channelId,
-          videoId: uploaded.videoId,
-          title: uploaded.title,
-          hookUsed: generated.hook,
-          tags: generated.tags,
-          uploadDate: new Date(),
-          status: uploaded.privacyStatus,
+      await runPublishStage('saving-upload-record', () => VideoLog.findOneAndUpdate(
+        { channelId, videoId: uploaded.videoId },
+        {
+          $set: {
+            channelId,
+            videoId: uploaded.videoId,
+            title: uploaded.title,
+            hookUsed: generated.hook,
+            tags: generated.tags,
+            uploadDate: new Date(),
+            status: uploaded.privacyStatus,
+          },
         },
-      },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-    ));
-    memory.lastAutonomousRun = new Date();
-    await runPublishStage('saving-channel-memory', () => memory.save());
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+      ));
+      try {
+        await recordPangeVideoUpload(channelId, {
+          videoId: uploaded.videoId,
+          title: generated.title,
+          hookUsed: generated.hook,
+          description: generated.description,
+          tags: generated.tags,
+          strategy: pangeStrategy,
+        });
+      } catch (error) {
+        console.error(`[pange] Could not save upload snapshot for ${uploaded.videoId}:`, error);
+      }
+      memory.lastAutonomousRun = new Date();
+      await runPublishStage('saving-channel-memory', () => memory.save());
 
-    return {
-      channelId,
-      videoId: uploaded.videoId,
-      title: uploaded.title,
-      url: uploaded.url,
-      privacyStatus: uploaded.privacyStatus,
-      durationSeconds: rendered.durationSeconds,
-      script: generated.script,
-      scriptSource: generated.scriptSource,
-      visualMode: rendered.visualMode,
-      uploadedAt: memory.lastAutonomousRun.toISOString(),
-      ...(learningWarning ? { learningWarning } : {}),
-    };
+      return {
+        channelId,
+        videoId: uploaded.videoId,
+        title: uploaded.title,
+        url: uploaded.url,
+        privacyStatus: uploaded.privacyStatus,
+        durationSeconds: rendered.durationSeconds,
+        script: generated.script,
+        scriptSource: generated.scriptSource,
+        visualMode: rendered.visualMode,
+        uploadedAt: memory.lastAutonomousRun.toISOString(),
+        ...(learningWarning ? { learningWarning } : {}),
+      };
+    } finally {
+      if (renderedOutputPath) {
+        await rm(renderedOutputPath, { force: true });
+      }
+    }
   });
 }

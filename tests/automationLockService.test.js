@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { withSequentialRenderLock } from '../services/automationService.js';
+import {
+  isRenderPipelineBusy,
+  runIfRenderPipelineIdle,
+  withSequentialRenderLock,
+} from '../services/automationService.js';
 import AutomationLock from '../models/AutomationLock.js';
 import {
   buildStaleLeaseFilter,
@@ -73,4 +77,20 @@ test('sequential render lock does not start the next task until the current task
   releaseFirst();
   await Promise.all([first, second]);
   assert.deepEqual(events, ['first-start', 'first-end', 'second-start']);
+});
+
+test('checkpoint work is skipped while the shared render pipeline lock is busy', async () => {
+  let releasePipeline;
+  const gate = new Promise((resolve) => {
+    releasePipeline = resolve;
+  });
+  const pipeline = withSequentialRenderLock(() => gate);
+  await Promise.resolve();
+  assert.equal(isRenderPipelineBusy(), true);
+  assert.equal(runIfRenderPipelineIdle(async () => 'should not run'), null);
+
+  releasePipeline();
+  await pipeline;
+  assert.equal(isRenderPipelineBusy(), false);
+  assert.equal(await runIfRenderPipelineIdle(async () => 'scan started'), 'scan started');
 });

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { triggerAutomationCycle } from '../services/schedulerService.js';
+import { triggerAutomationCycle, triggerPangeCheckpointScan } from '../services/schedulerService.js';
 
 const router = Router();
 
@@ -24,6 +24,7 @@ router.get('/trigger', (req, res) => {
   }
 
   const started = triggerAutomationCycle();
+  triggerPangeCheckpointScan();
   return res.status(202).json({
     status: started ? 'accepted' : 'already-running',
     message: 'The automation cycle check is running asynchronously and will not republish a successful cycle for today.',

@@ -48,6 +48,16 @@ const SCRIPT_RESPONSE_SCHEMA = {
   },
   required: ['hook', 'script', 'title', 'description', 'tags', 'subtitleBeats'],
 };
+const PANGE_EXPERIMENT_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    variable: { type: Type.STRING },
+    hypothesis: { type: Type.STRING },
+    control: { type: Type.STRING },
+    candidate: { type: Type.STRING },
+  },
+  required: ['variable', 'hypothesis', 'control', 'candidate'],
+};
 const DIAGNOSIS_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -303,6 +313,73 @@ async function generateContent(contents, config, models, validateResponse) {
   }
 }
 
+function validatePangeExperimentResponse(response) {
+  const text = response?.text?.trim();
+  if (!text) throw new Error('Gemini returned an empty Pange experiment.');
+  let proposal;
+  try {
+    proposal = JSON.parse(text);
+  } catch (error) {
+    throw new Error('Gemini returned invalid Pange experiment JSON.', { cause: error });
+  }
+  const allowedVariables = new Set([
+    'titlePattern',
+    'hookStyle',
+    'descriptionKeywords',
+    'tagSet',
+    'uploadHourIST',
+  ]);
+  const candidate = typeof proposal?.candidate === 'string'
+    ? proposal.candidate.replace(/[\r\n\t]+/gu, ' ').trim()
+    : '';
+  if (
+    !proposal ||
+    typeof proposal !== 'object' ||
+    !allowedVariables.has(proposal.variable) ||
+    typeof proposal.hypothesis !== 'string' ||
+    !proposal.hypothesis.trim() ||
+    typeof proposal.control !== 'string' ||
+    !candidate ||
+    proposal.hypothesis.length > 500 ||
+    proposal.control.length > 300 ||
+    candidate.length > 500
+  ) {
+    throw new Error('Gemini Pange research did not return one valid controlled experiment.');
+  }
+  const allowedCandidates = {
+    titlePattern: new Set(['curiosity-question', 'curiosity-gap', 'keyword-first']),
+    hookStyle: new Set(['question', 'contrarian-warning', 'number-led', 'curiosity-claim']),
+  };
+  if (allowedCandidates[proposal.variable] && !allowedCandidates[proposal.variable].has(candidate)) {
+    throw new Error(`Gemini Pange research returned an unsupported ${proposal.variable} candidate.`);
+  }
+  if (proposal.variable === 'uploadHourIST'
+    && (!/^(?:[01]?\d|2[0-3])$/u.test(candidate))) {
+    throw new Error('Gemini Pange timing experiment must contain an IST hour from 0 to 23.');
+  }
+  return {
+    variable: proposal.variable,
+    hypothesis: proposal.hypothesis.trim(),
+    control: proposal.control.trim(),
+    candidate,
+  };
+}
+
+export async function researchPangeExperiment({ analysis, savedLevel, currentLevel, history }) {
+  const compactHistory = Array.isArray(history) ? history.slice(-30) : [];
+  const { validatedResponse, model } = await generateContent(
+    `Research one controlled YouTube Shorts growth experiment using only the supplied channel evidence. Return JSON with exactly {"variable":"titlePattern|hookStyle|descriptionKeywords|tagSet|uploadHourIST","hypothesis":"short evidence-backed reason","control":"current winning setting","candidate":"one alternative setting"}. Change exactly ONE variable; keep video format, script generation method, voiceover, visuals, duration, and all other metadata strategy constant. Build on the saved winning level; do not propose a broad overhaul. For titlePattern, candidate must be curiosity-question, curiosity-gap, or keyword-first. For hookStyle, candidate must be question, contrarian-warning, number-led, or curiosity-claim. For uploadHourIST, candidate must be one integer hour 0-23 in Asia/Kolkata. For tagSet, candidate is a comma-separated short list. For descriptionKeywords, candidate is a concise keyword phrase. If sample size is small, state that in the hypothesis and make a conservative test. Do not claim causation or guaranteed growth.\n\nCurrent level: ${JSON.stringify(savedLevel ?? { levelNumber: currentLevel ?? 0 })}\nPerformance analysis: ${JSON.stringify(analysis ?? {})}\nHistorical video snapshots: ${JSON.stringify(compactHistory)}`,
+    {
+      systemInstruction: 'You are Pange System, a cautious YouTube Shorts SEO and analytics researcher. Use only provided observations. Propose exactly one testable variable and retain proven settings for every other variable.',
+      responseMimeType: 'application/json',
+      responseSchema: PANGE_EXPERIMENT_SCHEMA,
+    },
+    CHAT_MODELS(),
+    validatePangeExperimentResponse,
+  );
+  return { ...validatedResponse, model };
+}
+
 export async function generateCinematicSceneCode({
   script,
   durationSeconds,
@@ -525,7 +602,7 @@ export async function diagnoseChannelPerformance(recentVideoMetrics) {
   return Object.fromEntries(requiredFields.map((field) => [field, diagnosis[field].trim()]));
 }
 
-export function validateAutomatedShortResponse(response) {
+export function validateAutomatedShortResponse(response, pangeGuidance = null) {
   if (!response?.text) {
     throw new Error('Gemini returned an empty response.');
   }
@@ -597,7 +674,7 @@ export function validateAutomatedShortResponse(response) {
     description: generated.description,
     tags: generated.tags,
     script,
-  });
+  }, pangeGuidance);
   return {
     hook: generated.hook,
     script,
@@ -609,6 +686,7 @@ export function validateAutomatedShortResponse(response) {
 }
 
 async function generateAutomatedShortFromGemini(channelMemory, channelContext, recentVideos, learning) {
+  const pangeGuidance = learning?.pangeSystem;
   const mistakes = channelMemory.selfCorrectionMode
     ? (channelMemory.mistakeLogs ?? []).slice(-5)
     : [];
@@ -616,6 +694,11 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
   const topicDirection = selectTopicDirection();
   const contentStrategy = selectContentStrategy(learning);
   const recentTopics = formatRecentVideoTopics(recentVideos);
+  const pangePrompt = pangeGuidance?.mode === 'locked_ecosystem'
+    ? `PANGE SAVED WINNING LEVEL: Use the saved winning SEO and hook blueprint below, keeping it stable. Title pattern: ${pangeGuidance.winningSeoConfig?.titlePattern ?? 'current channel style'}. Description template: ${pangeGuidance.winningSeoConfig?.descriptionTemplate ?? 'current channel style'}. Winning tags: ${(pangeGuidance.tagsTemplate ?? []).join(', ') || 'current channel tags'}. Winning hook: ${pangeGuidance.winningHookPattern ?? 'current channel style'}.`
+    : pangeGuidance?.activeExperiment
+      ? `PANGE CONTROLLED EXPERIMENT: Test exactly one Pange variable: ${pangeGuidance.activeExperiment.variable} = ${pangeGuidance.activeExperiment.candidate}. Hypothesis: ${pangeGuidance.activeExperiment.hypothesis}. Keep every other SEO, hook, timing, and video-generation setting aligned with the saved winning level: ${JSON.stringify(pangeGuidance.winningSeoConfig ?? {})}; winning hook ${pangeGuidance.winningHookPattern || 'current channel style'}; winning tags ${(pangeGuidance.tagsTemplate ?? []).join(', ') || 'current channel tags'}.`
+      : '';
   const systemInstruction = [
     'You are Dimag AI, a YouTube Shorts writing assistant.',
     'Create an original short-form video concept and return only valid JSON with exactly these fields:',
@@ -635,6 +718,7 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
     learning
       ? `CHANNEL PERFORMANCE DIAGNOSIS (use as a testable direction, not a guarantee):\n${JSON.stringify(learning)}`
       : 'No channel performance diagnosis is available; do not invent one.',
+    pangePrompt,
     contentStrategy.type === 'winner'
       ? `WINNER-LED VIDEO (70% training path): Build on this proven topic without copying its script: "${contentStrategy.topic}". Use these proven hook patterns as inspiration, not verbatim text: ${contentStrategy.hookPattern || 'none recorded'}. Prioritize these proven search keywords: ${contentStrategy.keywords.join(', ') || 'none recorded'}.`
       : `EXPLORATION VIDEO (30% training path): Test a fresh hook and a new sub-angle inside the locked channel SEO identity. Do not reuse these winning topics: ${contentStrategy.winningTopics.join('; ') || 'none recorded'}.`,
@@ -658,7 +742,7 @@ async function generateAutomatedShortFromGemini(channelMemory, channelContext, r
       responseSchema: SCRIPT_RESPONSE_SCHEMA,
     },
     SCRIPT_MODELS(),
-    validateAutomatedShortResponse,
+    (response) => validateAutomatedShortResponse(response, pangeGuidance),
   );
   return { ...validatedResponse, scriptSource: 'gemini' };
 }
@@ -693,7 +777,7 @@ export async function generateAutomatedShort(channelMemory, channelContext = {},
       channelMemory,
       undefined,
       Array.isArray(recentVideos) ? recentVideos : [],
-    ));
+    ), learning?.pangeSystem);
     return {
       ...fallback,
       subtitleBeats: createFallbackMicroBeats(fallback.script),

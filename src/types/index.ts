@@ -12,6 +12,7 @@ export interface ConnectedChannel {
 
 export interface AutomationDiagnostic {
   channelId: string;
+  scheduledHourIST: number;
   publishPrivacy: PublishPrivacy;
   lastAutoUploadDate: string | null;
   todayStatus: 'scheduled' | 'pending' | 'retrying' | 'uploaded';
@@ -23,6 +24,21 @@ export interface AutomationDiagnostic {
   lastRunStep: string;
   nextRetryAt: string | null;
   succeededToday: boolean;
+  pangeSystem: PangeSystemDiagnostic;
+}
+
+export interface PangeSystemDiagnostic {
+  activeLevel: number;
+  mode: 'experimenting' | 'locked_ecosystem';
+  savedLevelsCount: number;
+  currentExperiment: {
+    variable: string;
+    hypothesis: string;
+    candidate: string | number;
+  } | null;
+  lastCheckpointSummary: string;
+  bestUploadHourIST: number | null;
+  consecutiveFailures: number;
 }
 
 export interface VideoMetric {

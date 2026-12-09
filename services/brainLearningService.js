@@ -1,6 +1,10 @@
 import { diagnoseChannelPerformance } from './geminiService.js';
 import VideoLog from '../models/VideoLog.js';
 import { fetchRecentVideoPerformance } from './youtubeService.js';
+import {
+  getPangeStrategyForUpload,
+  seedPangeHistoryFromAnalytics,
+} from './pangeSystemService.js';
 
 const DIAGNOSIS_FIELDS = ['diagnosis', 'hookAngle', 'visualMood', 'pacing', 'experimentNote'];
 const WINNER_LIMIT = 5;
@@ -126,6 +130,8 @@ export async function refreshChannelBrain(
     fetchMetrics = fetchRecentVideoPerformance,
     diagnose = diagnoseChannelPerformance,
     fetchVideoContexts = fetchWinnerContexts,
+    seedPangeHistory = seedPangeHistoryFromAnalytics,
+    getPangeStrategy = getPangeStrategyForUpload,
   } = {},
 ) {
   const warnings = [];
@@ -190,6 +196,15 @@ export async function refreshChannelBrain(
     await memory.save();
   }
 
+  let pangeSystem;
+  try {
+    await seedPangeHistory(channelId, recentVideoMetrics);
+    pangeSystem = await getPangeStrategy(channelId);
+  } catch (error) {
+    console.error(`[pange] Could not load channel growth strategy for ${channelId}:`, error);
+    warnings.push('Pange strategy was unavailable; the existing channel SEO learning was used.');
+  }
+
   return {
     recentVideoMetrics,
     learning: {
@@ -197,6 +212,7 @@ export async function refreshChannelBrain(
       winningTopics: memory.winningTopics ?? [],
       winningHookPatterns: memory.winningHookPatterns ?? [],
       topKeywords: memory.topKeywords ?? [],
+      ...(pangeSystem ? { pangeSystem } : {}),
     },
     ...(warnings.length ? { learningWarning: warnings.join(' ') } : {}),
   };

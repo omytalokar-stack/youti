@@ -200,6 +200,38 @@ export const AgentBrain: React.FC = () => {
         </section>
       )}
 
+      {channel && (
+        <section className="rounded-xl border border-indigo-200 bg-white p-4 dark:border-indigo-950 dark:bg-[#1a1b1e]">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-indigo-500" />
+            <h2 className="font-semibold text-slate-900 dark:text-white">Pange System</h2>
+            <span className="ml-auto rounded-full bg-indigo-50 px-2 py-1 text-[10px] font-semibold capitalize text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
+              {automationDiagnostic?.pangeSystem.mode.replace('_', ' ') || 'experimenting'}
+            </span>
+          </div>
+          {automationDiagnostic ? (
+            <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+              <p><span className="text-slate-500">Active level:</span> <strong>{automationDiagnostic.pangeSystem.activeLevel}</strong></p>
+              <p><span className="text-slate-500">Saved winning levels:</span> <strong>{automationDiagnostic.pangeSystem.savedLevelsCount}</strong></p>
+              <p><span className="text-slate-500">Best upload hour:</span> <strong>{automationDiagnostic.pangeSystem.bestUploadHourIST === null ? 'Not established' : `${String(automationDiagnostic.pangeSystem.bestUploadHourIST).padStart(2, '0')}:00 IST`}</strong></p>
+              {automationDiagnostic.pangeSystem.currentExperiment && (
+                <p className="sm:col-span-2">
+                  <span className="text-slate-500">Controlled experiment:</span>{' '}
+                  <strong>{automationDiagnostic.pangeSystem.currentExperiment.variable}</strong>
+                  {' = '}{String(automationDiagnostic.pangeSystem.currentExperiment.candidate)}
+                  {' — '}{automationDiagnostic.pangeSystem.currentExperiment.hypothesis}
+                </p>
+              )}
+              {automationDiagnostic.pangeSystem.lastCheckpointSummary && (
+                <p className="sm:col-span-2"><span className="text-slate-500">Last checkpoint:</span> {automationDiagnostic.pangeSystem.lastCheckpointSummary}</p>
+              )}
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-slate-500">Pange level and checkpoint data will appear after the health check completes.</p>
+          )}
+        </section>
+      )}
+
       {publishedShort && (
         <section className="p-5 rounded-xl border border-indigo-300 dark:border-indigo-900 bg-white dark:bg-[#1a1b1e] space-y-3">
           <h2 className="font-bold text-slate-900 dark:text-white">

@@ -50,6 +50,41 @@ test('YouTube upload snippet replaces unrelated hashtags and normalizes title an
   assert.ok(snippet.tags.join(',').length <= 500);
 });
 
+test('Pange metadata guidance preserves winning tags and applies locked title and description templates', () => {
+  const metadata = {
+    title: 'The psychology behind a silent decision',
+    description: 'Topic keyword line\nSummary line one.\nSummary line two.',
+    script: 'A story about a silent decision and human behavior.',
+    tags: ['generated tag'],
+  };
+  const winningTags = [
+    'psychology hindi',
+    'human behavior hindi',
+    'dark psychology facts',
+    'mindset tips hindi',
+    'chanakya niti hindi',
+    'decision making psychology',
+    'success mindset hindi',
+    'psychology facts hindi',
+    'hindi life lessons',
+    'behavioral psychology hindi',
+    'self improvement hindi',
+    'human psychology',
+  ];
+  const locked = normalizeSeoMetadata(metadata, {
+    mode: 'locked_ecosystem',
+    tagsTemplate: winningTags,
+    winningSeoConfig: {
+      titlePattern: 'curiosity-question',
+      descriptionTemplate: '{title} | proven topic keywords',
+    },
+  });
+
+  assert.match(locked.title, /\? #Shorts$/u);
+  assert.deepEqual(locked.tags.slice(0, winningTags.length), winningTags);
+  assert.equal(locked.description.split('\n')[0], 'The psychology behind a silent decision? | proven topic keywords');
+});
+
 test('winner-led training path uses saved topics 70 percent of the time', () => {
   const learning = {
     winningTopics: ['Topic A', 'Topic B'],
