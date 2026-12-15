@@ -1,0 +1,15 @@
+name: Wake Render automation
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+
+permissions: {}
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Wake the Render service and trigger pending automation
+        run: curl --fail --silent --show-error --retry 2 --retry-delay 10 --retry-all-errors --max-time 120 https://youti-1.onrender.com/api/health

@@ -4,12 +4,7 @@ import YouTubeCredential from '../models/YouTubeCredential.js';
 import BrainMemory from '../models/BrainMemory.js';
 import PangeSystemState from '../models/PangeSystemState.js';
 import { publishAutomatedShort, runIfRenderPipelineIdle } from './automationService.js';
-import {
-  getPangeScheduledHourFromState,
-  getPangeScheduledHourIST,
-  PANGE_SCAN_INTERVAL_MS,
-  runPangeCheckpointScan,
-} from './pangeSystemService.js';
+import { PANGE_SCAN_INTERVAL_MS, runPangeCheckpointScan } from './pangeSystemService.js';
 import {
   getMissedRunReason,
   getScheduleCycleDate,
@@ -101,11 +96,10 @@ async function runScheduledAutomation(timezone, startHour) {
     for (const channelId of channelIds) {
       let leaseId;
       let cycleDate;
-      let channelStartHour = startHour;
+      const channelStartHour = startHour;
       let step = 'checking-schedule-state';
       try {
         let scheduleState = await AutomationScheduleState.findOne({ channelId });
-        channelStartHour = await getPangeScheduledHourIST(channelId, startHour);
         cycleDate = getScheduleCycleDate(
           new Date(),
           timezone,
@@ -243,7 +237,7 @@ export async function getAutomationDiagnostics(now = new Date()) {
   return Promise.all(channelIds.map(async (channelId) => {
     const state = stateByChannel.get(channelId);
     const pange = pangeByChannel.get(channelId);
-    const channelStartHour = getPangeScheduledHourFromState(pange, startHour);
+    const channelStartHour = startHour;
     const succeededToday = state?.lastSuccessfulCycleDate === today;
     const todayStatus = getTodayAutomationStatus(now, timezone, channelStartHour, today, state);
     const isOverdue = todayStatus === 'pending' || todayStatus === 'retrying';
