@@ -3,7 +3,13 @@ import AutomationLock from '../models/AutomationLock.js';
 
 const LEASE_DURATION_MS = 5 * 60 * 1000;
 const LEASE_HEARTBEAT_MS = 60 * 1000;
+const MAX_LEASE_DURATION_MS = 30 * 60 * 1000;
 const leaseHeartbeats = new Map();
+
+export function getLeaseUntil(now, publishStartedAt) {
+  const maximumLeaseUntil = new Date(publishStartedAt.getTime() + MAX_LEASE_DURATION_MS);
+  return new Date(Math.min(now.getTime() + LEASE_DURATION_MS, maximumLeaseUntil.getTime()));
+}
 
 export function buildStaleLeaseFilter(channelId, now = new Date()) {
   const staleBefore = new Date(now.getTime() - LEASE_DURATION_MS);
@@ -21,12 +27,12 @@ export function buildStaleLeaseFilter(channelId, now = new Date()) {
   };
 }
 
-function startLeaseHeartbeat(channelId, leaseId) {
+function startLeaseHeartbeat(channelId, leaseId, publishStartedAt) {
   const heartbeat = async () => {
     try {
       const result = await AutomationLock.updateOne(
         { channelId, leaseId },
-        { $set: { leaseUntil: new Date(Date.now() + LEASE_DURATION_MS) } },
+        { $set: { leaseUntil: getLeaseUntil(new Date(), publishStartedAt) } },
       );
       if (result.matchedCount === 0) {
         clearInterval(interval);
@@ -45,20 +51,20 @@ function startLeaseHeartbeat(channelId, leaseId) {
 export async function claimChannelLease(channelId) {
   const now = new Date();
   const leaseId = randomUUID();
-  const leaseUntil = new Date(now.getTime() + LEASE_DURATION_MS);
+  const leaseUntil = getLeaseUntil(now, now);
   const existing = await AutomationLock.findOneAndUpdate(
     buildStaleLeaseFilter(channelId, now),
     { $set: { leaseId, leaseUntil, publishStartedAt: now } },
     { new: true },
   );
   if (existing) {
-    startLeaseHeartbeat(channelId, leaseId);
+    startLeaseHeartbeat(channelId, leaseId, now);
     return leaseId;
   }
 
   try {
     await AutomationLock.create({ channelId, leaseId, leaseUntil, publishStartedAt: now });
-    startLeaseHeartbeat(channelId, leaseId);
+    startLeaseHeartbeat(channelId, leaseId, now);
     return leaseId;
   } catch (error) {
     if (error.code === 11000) {

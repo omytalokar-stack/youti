@@ -9,8 +9,21 @@ import AutomationLock from '../models/AutomationLock.js';
 import {
   buildStaleLeaseFilter,
   claimChannelLease,
+  getLeaseUntil,
   releaseChannelLease,
 } from '../services/automationLockService.js';
+
+test('lease heartbeat extensions stop at the hard maximum lifetime', () => {
+  const startedAt = new Date('2026-11-11T08:00:00.000Z');
+  const earlyHeartbeat = new Date('2026-11-11T08:01:00.000Z');
+  const lateHeartbeat = new Date('2026-11-11T08:29:00.000Z');
+  const expiredHeartbeat = new Date('2026-11-11T08:35:00.000Z');
+  const maximumLeaseUntil = new Date('2026-11-11T08:30:00.000Z');
+
+  assert.equal(getLeaseUntil(earlyHeartbeat, startedAt).getTime(), new Date('2026-11-11T08:06:00.000Z').getTime());
+  assert.equal(getLeaseUntil(lateHeartbeat, startedAt).getTime(), maximumLeaseUntil.getTime());
+  assert.equal(getLeaseUntil(expiredHeartbeat, startedAt).getTime(), maximumLeaseUntil.getTime());
+});
 
 test('buildStaleLeaseFilter waits for lease expiry and only ages out legacy locks without a lease', () => {
   const now = new Date('2026-11-11T08:00:00.000Z');
