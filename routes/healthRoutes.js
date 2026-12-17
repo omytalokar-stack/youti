@@ -9,6 +9,18 @@ import {
 
 const router = Router();
 
+function sendLiveStatus(req, res) {
+  setImmediate(() => {
+    if (isAutomationSchedulingEnabled()) {
+      triggerAutomationCycle();
+    }
+  });
+  return res.status(200).json({ status: 'ok' });
+}
+
+router.get('/health/live', sendLiveStatus);
+router.head('/health/live', sendLiveStatus);
+
 router.get('/health', async (req, res, next) => {
   try {
     if (isAutomationSchedulingEnabled()) {
